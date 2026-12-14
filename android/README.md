@@ -1,6 +1,6 @@
 # lw.HomeNAS Android
 
-> [v1.4.0 / code26](https://github.com/lxw112190/lw.HomeNAS/releases/tag/v1.4.0)已由[CI39](https://github.com/lxw112190/lw.HomeNAS/actions/runs/43659828054)通过构建、模拟器和完整包验收并发布；真机效果仍需设备验证。当前准备**1.4.1 / code27 / nativeApi15**，整理说明及发布版本，目录功能与1.4.0一致，签名和队列保留。新包仍须新CI验收。[发布说明](../docs/20261115-v1.4.1发布说明.md)。
+> 当前源码 **1.6.0 / code35 / nativeApi16**。配套 1.6.0 电脑端，在资料库查看相似照片，或展开预览的“文件与拍摄信息”查找相似照片。手机仅浏览候选，清理使用 Web。沿用签名和队列，升级后首次使用内置界面。APK、模拟器和签名验证以对应 CI 为准。
 
 客户端使用Java原生队列、受信任本地页面和系统媒体接口；Windows后台不需要Android开发环境。源码包/部署包的实际发行状态以[Releases](https://github.com/lxw112190/lw.HomeNAS/releases)及对应Actions结果为准；历史开发记录见docs目录。
 

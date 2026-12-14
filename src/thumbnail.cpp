@@ -4,19 +4,29 @@
 #include <wrl/client.h>
 #include <sstream>
 #include <iomanip>
+#include <array>
+#include <algorithm>
+#include <cmath>
 
 namespace nas {
 using Microsoft::WRL::ComPtr;
 namespace { void check(HRESULT hr) { if(FAILED(hr))throw std::runtime_error("Image preview codec unavailable"); } }
-void generateThumbnail(const fs::path& input,const fs::path& output) {
-    auto init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-    struct Cleanup { bool active; ~Cleanup(){if(active)CoUninitialize();} } cleanup{SUCCEEDED(init)};
-    if(FAILED(init)&&init!=RPC_E_CHANGED_MODE)check(init);
-    ComPtr<IWICImagingFactory> factory;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+namespace {
+struct Imaging {
+    struct Apartment {
+        HRESULT result=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+        ~Apartment(){if(SUCCEEDED(result))CoUninitialize();}
+    } apartment;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapSource> source;
+    UINT w=0,h=0;
+    explicit Imaging(const fs::path& input){
+    if(apartment.result!=RPC_E_CHANGED_MODE)check(apartment.result);
+    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
     ComPtr<IWICBitmapDecoder> decoder;check(factory->CreateDecoderFromFilename(input.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
-    ComPtr<IWICBitmapFrameDecode> frame;check(decoder->GetFrame(0,&frame));UINT w=0,h=0;check(frame->GetSize(&w,&h));
+    ComPtr<IWICBitmapFrameDecode> frame;check(decoder->GetFrame(0,&frame));check(frame->GetSize(&w,&h));
     if(!w||!h||w>16384||h>16384||static_cast<uint64_t>(w)*h>80000000)throw std::runtime_error("Image preview exceeds pixel budget");
-    ComPtr<IWICBitmapSource> source;check(frame.As(&source));
+    check(frame.As(&source));
     unsigned orientation=1;ComPtr<IWICMetadataQueryReader> metadata;
     if(SUCCEEDED(frame->GetMetadataQueryReader(&metadata))){PROPVARIANT v;PropVariantInit(&v);if(SUCCEEDED(metadata->GetMetadataByName(L"/app1/ifd/{ushort=274}",&v))&&v.vt==VT_UI2)orientation=v.uiVal;PropVariantClear(&v);}
     const WICBitmapTransformOptions transforms[]={WICBitmapTransformRotate0,WICBitmapTransformRotate0,WICBitmapTransformFlipHorizontal,WICBitmapTransformRotate180,WICBitmapTransformFlipVertical,
@@ -24,6 +34,68 @@ void generateThumbnail(const fs::path& input,const fs::path& output) {
         static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate90|WICBitmapTransformFlipHorizontal),WICBitmapTransformRotate270};
     ComPtr<IWICBitmapFlipRotator> rotated;
     if(orientation>=2&&orientation<=8){check(factory->CreateBitmapFlipRotator(&rotated));check(rotated->Initialize(source.Get(),transforms[orientation]));check(rotated.As(&source));check(source->GetSize(&w,&h));}
+    }
+};
+}
+PhotoPrint photoPrint(const fs::path& input){
+    Imaging image(input);
+    PhotoPrint result;
+    result.width=image.w;result.height=image.h;
+    ComPtr<IWICBitmapScaler> scaler;
+    check(image.factory->CreateBitmapScaler(&scaler));
+    check(scaler->Initialize(image.source.Get(),32,32,WICBitmapInterpolationModeFant));
+    ComPtr<IWICFormatConverter> rgb;
+    check(image.factory->CreateFormatConverter(&rgb));
+    check(rgb->Initialize(scaler.Get(),GUID_WICPixelFormat24bppRGB,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
+    BYTE pixels[32*32*3];
+    check(rgb->CopyPixels(nullptr,96,sizeof(pixels),pixels));
+    double gray[32][32],tmp[32][8]={};
+    unsigned sums[3]={};
+    for(int y=0;y<32;y++)for(int x=0;x<32;x++){
+        auto p=pixels+3*(32*y+x);
+        for(int c=0;c<3;c++)sums[c]+=p[c];
+        gray[y][x]=(299*p[0]+587*p[1]+114*p[2])/1000.;
+    }
+    for(auto c:sums)result.color=(result.color<<8)|(c/1024);
+    // Low-frequency DCT-II. Exclude DC from the median; ignore rounding noise on flat images.
+    static const auto basis=[]{
+        std::array<std::array<double,32>,8> b{};
+        for(int i=0;i<8;i++)for(int x=0;x<32;x++)b[i][x]=std::cos((x+.5)*i*3.141592653589793/32);
+        return b;
+    }();
+    for(int y=0;y<32;y++)for(int u=0;u<8;u++)for(int x=0;x<32;x++)tmp[y][u]+=gray[y][x]*basis[u][x];
+    std::array<double,64> coef{};
+    for(int v=0;v<8;v++)for(int u=0;u<8;u++){
+        auto& c=coef[v*8+u];
+        for(int y=0;y<32;y++)c+=tmp[y][u]*basis[v][y];
+        c=std::round(c/32);
+    }
+    auto sorted=coef;
+    std::nth_element(sorted.begin()+1,sorted.begin()+32,sorted.end());
+    for(double c:coef)result.phash=(result.phash<<1)|(c>sorted[32]);
+    // Average 9 x 8 cells and compare the eight horizontal neighbours per row.
+    for(int y=0;y<8;y++){
+        double previous=0;
+        for(int x=0;x<9;x++){
+            int left=x*32/9,right=(x+1)*32/9;
+            double sum=0;
+            for(int j=y*4;j<y*4+4;j++)for(int i=left;i<right;i++)sum+=gray[j][i];
+            double mean=sum/(4*(right-left));
+            if(x)result.dhash=(result.dhash<<1)|(mean>previous+1);
+            previous=mean;
+        }
+    }
+    double detail=0;
+    for(int y=1;y<31;y++)for(int x=1;x<31;x++)
+        detail+=std::abs(4*gray[y][x]-gray[y-1][x]-gray[y+1][x]-gray[y][x-1]-gray[y][x+1]);
+    result.detail=static_cast<unsigned>(detail/900);
+    return result;
+}
+void generateThumbnail(const fs::path& input,const fs::path& output) {
+    Imaging image(input);
+    auto& factory=image.factory;
+    auto& source=image.source;
+    auto w=image.w,h=image.h;
     double ratio=std::min(1.0,640.0/std::max(w,h));UINT width=std::max(1U,static_cast<UINT>(w*ratio)),height=std::max(1U,static_cast<UINT>(h*ratio));
     ComPtr<IWICBitmapScaler> scaler;check(factory->CreateBitmapScaler(&scaler));check(scaler->Initialize(source.Get(),width,height,WICBitmapInterpolationModeFant));
     ComPtr<IWICFormatConverter> converted;check(factory->CreateFormatConverter(&converted));check(converted->Initialize(scaler.Get(),GUID_WICPixelFormat24bppBGR,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));

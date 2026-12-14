@@ -26,6 +26,7 @@ function createCollectionView(){
  const erase=button(actions,'删除',async()=>{const k=kind();if(await confirmDialog('删除'+title(k)+'？',k==='folders'?'其中的文件归入默认文件夹，原件保留。':'只删除图集及其关联，原件保留。')){await change(k,'delete',{},detail.id);detail=null;selecting=false;selected.clear();await load();}});
  const sub=button(actions,'新建子文件夹',()=>editForm(null,'folders')),policy=button(actions,'目录权限',()=>policyForm()),relocate=button(actions,'移动目录',()=>relocateFolder());
  const duplicates=mobile?null:button(actions,'重复文件',()=>globalThis.HomeNasDuplicates.open(mode.value==='folders'?detail:null));
+ const similar=mobile?null:button(actions,'相似照片',()=>globalThis.HomeNasSimilar.open(mode.value==='folders'?detail:null));
  const moreTools=button(actions,'更多整理',()=>{extraTools=!extraTools;update();});
  const uploadHere=mobile?null:button(actions,'上传到当前文件夹',()=>openUploadToFolder(detail));
  const grantHere=mobile?null:button(actions,'授权',()=>policyForm());
@@ -80,7 +81,7 @@ function createCollectionView(){
  function policyLabel(item){return ({private:'仅所有者',restricted:'指定成员',public:item.parent_id?'父级范围内只读':'所有账号只读',inherit:'继承父目录',legacy:'兼容共享'})[item.policy]||'以服务器权限为准';}
  function active(){return ['folders','albums'].includes(mode.value);}
  function ensureSelected(){context();if(!selected.size)throw new Error('请先选择文件');if(selected.size>1000)throw new Error('每次最多选择1000项');}
- function update(){if(duplicates)duplicates.hidden=mode.value==='trash'||!!target;sub.hidden=!(mode.value==='folders'&&detail?.can_manage&&Number(detail.depth||1)<16);policy.hidden=relocate.hidden=!(mode.value==='folders'&&detail?.can_manage&&!detail.is_default);globalThis.HomeNasTimeline?.visibility?.(mode.value==='timeline');const k=kind(),on=active(),edit=!!detail?.can_edit,manage=k==='folders'?!!detail?.can_write:edit;for(const n of area.querySelectorAll('[data-item]'))if(selected.has(n.dataset.assetId))selected.set(n.dataset.assetId,JSON.parse(n.dataset.item));
+ function update(){if(duplicates)similar.hidden=duplicates.hidden=mode.value==='trash'||!!target;sub.hidden=!(mode.value==='folders'&&detail?.can_manage&&Number(detail.depth||1)<16);policy.hidden=relocate.hidden=!(mode.value==='folders'&&detail?.can_manage&&!detail.is_default);globalThis.HomeNasTimeline?.visibility?.(mode.value==='timeline');const k=kind(),on=active(),edit=!!detail?.can_edit,manage=k==='folders'?!!detail?.can_write:edit;for(const n of area.querySelectorAll('[data-item]'))if(selected.has(n.dataset.assetId))selected.set(n.dataset.assetId,JSON.parse(n.dataset.item));
   if(uploadHere)uploadHere.hidden=!(mode.value==='folders'&&detail?.can_write&&writable());if(grantHere)grantHere.hidden=!(mode.value==='folders'&&detail?.can_manage&&!detail.is_default);if(!mobile)policy.hidden=true;
   if(promote){promote.hidden=demote.hidden=!(mode.value==='folders'&&detail?.can_manage&&!detail.is_default);promote.title=detail?.parent_id?'移到父目录的上一级，子目录一起移动':'当前已是一级文件夹';demote.title='移入一个有管理权限的同级文件夹，子目录一起移动';}
   for(const b of tabs.children){b.hidden=b.dataset.mode==='trash'&&!writable();b.classList.toggle('active',b.dataset.mode===mode.value);b.setAttribute('aria-pressed',String(b.dataset.mode===mode.value));}
@@ -197,7 +198,7 @@ function createCollectionView(){
  async function chooseFolderTree(candidates=null,excludeId='',rootChoice=false,options={}){
   const {d,body,footer}=dialog(options.title||(candidates?'选择来源文件夹':'选择目标文件夹')),tree=make('div','','folder-tree'),info=make('p');tree.setAttribute('role','group');tree.setAttribute('aria-label','文件夹目录树');body.append(info,tree);const session=scope();
   return new Promise(resolve=>{let result=null;const finish=item=>{if(!d.open||scope()!==session)return;result=item;d.close();};
-   if(!candidates&&!rootChoice)button(footer,'新建文件夹',()=>editForm(null,'folders',finish,null));
+   if(!candidates&&!rootChoice&&!options.browse)button(footer,'新建文件夹',()=>editForm(null,'folders',finish,null));
    if(rootChoice)button(footer,'资料库根目录',()=>finish({id:'',name:'资料库根目录',can_manage:true}));
    button(footer,'取消',()=>d.close());d.addEventListener('close',()=>resolve(result),{once:true});
    async function page(parent,box,before=''){
@@ -206,10 +207,10 @@ function createCollectionView(){
      for(const item of r.items){if(item.id===excludeId||excludeId&&item.breadcrumbs?.some(a=>a.id===excludeId))continue;
       const branch=make('div','','folder-tree-branch'),row=make('div','','folder-tree-row'),children=make('div','','folder-tree-children');children.hidden=true;box.append(branch);branch.append(row,children);
       let loaded=false;const expand=button(row,'▸',async()=>{children.hidden=!children.hidden;expand.textContent=children.hidden?'▸':'▾';expand.setAttribute('aria-expanded',String(!children.hidden));if(!loaded){loaded=true;await page(item.id,children);}});expand.setAttribute('aria-label','展开 '+item.name);expand.setAttribute('aria-expanded','false');expand.hidden=!!candidates||Number(item.child_count)===0;
-      const choose=button(row,(candidates?item.full_path||item.name:item.name)+(item.owner_name?' · '+item.owner_name:''),()=>finish(item));choose.disabled=!(rootChoice||options.manageOnly?item.can_manage:item.can_write);choose.title=item.full_path||item.name;if(!mobile&&globalThis.HomeNasIcons)choose.prepend(HomeNasIcons.icon('',true));
+      const choose=button(row,(candidates?item.full_path||item.name:item.name)+(item.owner_name?' · '+item.owner_name:''),()=>finish(item));choose.disabled=!options.browse&&!(rootChoice||options.manageOnly?item.can_manage:item.can_write);choose.title=item.full_path||item.name;if(!mobile&&globalThis.HomeNasIcons)choose.prepend(HomeNasIcons.icon('',true));
      }
      if(r.next){const next=button(box,'更多目录',async()=>{next.remove();await page(parent,box,r.next);});}
-     if(!r.items.length)box.append(make('p','没有可见子目录','caption'));info.textContent='展开多级目录后，点击可写文件夹的名称选择。';
+     if(!r.items.length)box.append(make('p','没有可见子目录','caption'));info.textContent=options.browse?'选择目录后会一并查找子目录。':'展开多级目录后，点击可写文件夹的名称选择。';
     }catch(e){loading.remove();const retry=button(box,'重试加载目录',()=>{retry.remove();return page(parent,box,before);});info.textContent=e.message;}
    }page('',tree);
   });
@@ -220,5 +221,5 @@ function createCollectionView(){
  function backLabel(){return active()&&detail?'返回'+title(kind()):'返回备份';}
  mode.addEventListener('change',()=>{reset();update();},true);new MutationObserver(()=>{decorateDays();update();}).observe(area,{childList:true,subtree:true});update();
  async function moveAsset(item){const t=context();const members=await api(`assets/${item.id}/folders`);const sources=members.items.filter(f=>f.can_write);if(!sources.length)throw new Error('当前没有可管理的来源文件夹');const source=item.source_folder?sources.find(f=>f.id===item.source_folder):sources.length===1?sources[0]:await chooseCollection('folders',sources);if(!source)return;const destination=await chooseCollection('folders');if(!destination||!matches(t))return;if(!await confirmDialog('移动文件？','从「'+source.name+'」移到「'+destination.name+'」，可能改变可见成员；其他关联和原件保留。'))return;if(!matches(t))return;await change('folders','move',{asset_ids:[item.id],target_id:destination.id,confirm_access_change:true},source.id);closePreview();await loadLibrary(false);toast('已移动到「'+destination.name+'」');}
- return {matches,loading,paging,query:()=>target?.kind==='albums'?{album_id:target.id}:{},confirm:confirmDialog,moveAsset,active,load,timeline,reset,back:backAction,backLabel,openFolder:async id=>{detail={id};target=null;selected.clear();selecting=false;mode.value='folders';document.getElementById(mobile?'library-search':'search').value='';if(!mobile)navigate('library');else await load();},chooseFolder:()=>chooseFolderTree()};
+ return {matches,loading,paging,query:()=>target?.kind==='albums'?{album_id:target.id}:{},confirm:confirmDialog,moveAsset,active,load,timeline,reset,back:backAction,backLabel,openFolder:async id=>{detail={id};target=null;selected.clear();selecting=false;mode.value='folders';document.getElementById(mobile?'library-search':'search').value='';if(!mobile)navigate('library');else await load();},chooseFolder:()=>chooseFolderTree(),browseFolder:()=>chooseFolderTree(null,'',false,{browse:true,title:'选择查找目录'})};
 }

@@ -30,6 +30,8 @@ try:
  duplicate=upload(data,a,'another-name.jpg');assert duplicate['already_present'] and duplicate['asset_id']==x['asset_id'] and duplicate['existing_name']=='photo.jpg'
  assert groups(a)['items']==[] and groups(parent)['items'][0]['copies']=='2'
  assert groups()['items'][0]['copies']=='3'
+ assert get('duplicates?type=all&folder_ids='+a+','+b)['items'][0]['copies']=='2'
+ assert get('duplicates?type=all&folder_ids='+parent+','+b)['items'][0]['copies']=='2'
  rows=members(digest,len(data),parent)['items'];assert len(rows)==2
  assert any('/' in f['full_path'] for r in rows for f in r['references']['folders'])
  keep=next(r for r in rows if r['id']==x['asset_id']);remove=next(r for r in rows if r['id']==y['asset_id'])

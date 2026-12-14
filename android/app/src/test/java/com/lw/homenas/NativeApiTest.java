@@ -34,6 +34,18 @@ public class NativeApiTest {
             assertThrows(java.io.IOException.class,()->api.get("folders/../../permissions",new RunControl(3000)));
         }
     }
+    @Test public void similarPhotosUseReadOnlySearchRoute() throws Exception {
+        try(MockWebServer server=new MockWebServer()){
+            server.start();server.enqueue(new MockResponse().setBody("{\"items\":[]}"));
+            NativeApi api=new NativeApi(server.url("/").toString(),"",true,"test-token");
+            api.post("similar/search",new JSONObject().put("source",ID),new RunControl(3000));
+            RecordedRequest request=server.takeRequest(2,TimeUnit.SECONDS);assertNotNull(request);
+            assertEquals("/api/v1/similar/search",request.getPath());assertEquals("Bearer test-token",request.getHeader("Authorization"));
+            assertEquals(ID,new JSONObject(request.getBody().readUtf8()).getString("source"));
+            assertThrows(java.io.IOException.class,()->api.post("similar/trash",new JSONObject(),new RunControl(3000)));
+            assertEquals(1,server.getRequestCount());
+        }
+    }
     @Test public void metadataUsesAuthenticatedFixedRoute() throws Exception {
         try(MockWebServer server=new MockWebServer()){
             server.start();server.enqueue(new MockResponse().setBody("{\"image\":{\"exif\":{}}}"));

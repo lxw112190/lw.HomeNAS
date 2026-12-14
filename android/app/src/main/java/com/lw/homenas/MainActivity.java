@@ -42,6 +42,8 @@ public final class MainActivity extends Activity {
     private static final String ORIGIN="https://appassets.androidplatform.net";
     private static final int FILES=10,CERTIFICATE=11,SAVE=12,EXPORT_LOGS=13,MEDIA_PERMISSION=20,NOTIFICATION_PERMISSION=21,METADATA_PERMISSION=22;
     private final ThreadPoolExecutor io=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(16));
+    private final java.util.ArrayList<JSONObject> similarPage=new java.util.ArrayList<>();
+    private void clearLibraryAssets(){synchronized(similarPage){similarPage.clear();assets.clear();}}
     private final ConcurrentHashMap<String,JSONObject> assets=new ConcurrentHashMap<>();
     private volatile String queueBefore="",queueFilter="active";
     private WebView web;
@@ -65,7 +67,7 @@ public final class MainActivity extends Activity {
     private synchronized void resetApi(){cachedApi=null;cachedRevision=-1;if(previews!=null)previews.closeAll();if(mediaPicker!=null)mediaPicker.clear();}
     private void checkAuthentication(Settings.Session session,Exception error) {
         if(error instanceof NativeApi.Failure&&((NativeApi.Failure)error).status==401&&settings.invalidate(session)){
-            enqueueJob.cancel();BackupEngine.stopActive();BackupScheduler.cancel(this);settings.message("登录已过期或权限被调整，请重新登录；本机队列保留");resetApi();assets.clear();
+            enqueueJob.cancel();BackupEngine.stopActive();BackupScheduler.cancel(this);settings.message("登录已过期或权限被调整，请重新登录；本机队列保留");resetApi();clearLibraryAssets();
         }
     }
     private JSONObject authenticatedGet(Settings.Session session,String path) throws Exception {
@@ -150,7 +152,7 @@ public final class MainActivity extends Activity {
     }
     private void ensureDestination(Settings.Session session) throws Exception {try{settings.ensureFolder(session,api(session),new RunControl(35000));}catch(Exception error){checkAuthentication(session,error);throw error;}}
     private synchronized JSONObject snapshot() throws Exception {
-        JSONObject result=settings.publicState().put("access",MediaCatalog.access(this)).put("mediaAccess",MediaPermissions.state(this)).put("mediaRevision",mediaRevision.get()).put("version",BuildConfig.VERSION_NAME).put("build",BuildConfig.BUILD_REF).put("logSession",Diagnostics.session()).put("resourceVersion",maintenance.version()).put("nativeApi",15).put("queueCursor",queueBefore).put("queueFilter",queueFilter);
+        JSONObject result=settings.publicState().put("access",MediaCatalog.access(this)).put("mediaAccess",MediaPermissions.state(this)).put("mediaRevision",mediaRevision.get()).put("version",BuildConfig.VERSION_NAME).put("build",BuildConfig.BUILD_REF).put("logSession",Diagnostics.session()).put("resourceVersion",maintenance.version()).put("nativeApi",16).put("queueCursor",queueBefore).put("queueFilter",queueFilter);
         Settings.Session session=settings.session();result.put("queue",TaskStore.get(this).summary(session==null?"":session.scope,queueBefore,queueFilter));
         JSONObject transfer=TransferProgress.snapshot(session==null?"":session.scope);long[] totals=TaskStore.get(this).pendingTotals(session==null?"":session.scope);
         transfer.put("remaining_items",totals[0]).put("remaining_bytes",Long.toString(totals[1]));result.put("enqueue",enqueueJob.snapshot(session==null?"":session.scope));
@@ -271,12 +273,12 @@ public final class MainActivity extends Activity {
                 JSONObject result;try{result=probe.post("login",login,control);}finally{login.remove("password");data.remove("password");}
                 String token=result.getString("token");if(!token.matches("[a-f0-9]{64}"))throw new java.io.IOException("登录响应不合法");
                 JSONObject me=new NativeApi(endpoint,pem,http,token).get("me",control);
-                queueBefore="";queueFilter="active";settings.save(endpoint,pem,http,server.getString("server_id"),me,token);settings.rememberServer(endpoint,server.optString("name","HomeNAS"));BackupScheduler.cancel(this);assets.clear();resetApi();
+                queueBefore="";queueFilter="active";settings.save(endpoint,pem,http,server.getString("server_id"),me,token);settings.rememberServer(endpoint,server.optString("name","HomeNAS"));BackupScheduler.cancel(this);clearLibraryAssets();resetApi();
                 Diagnostics.event("login.saved","role="+me.optString("role")+" can_upload="+me.optBoolean("can_upload")+" encrypted_session=true");
                 settings.message("登录成功；请选择文件或相册，点击立即备份");return snapshot();
             }
             case "logout": {enqueueJob.cancel();queueBefore="";queueFilter="active";
-                Settings.Session old=settings.session();settings.clear();BackupEngine.stopActive();stopService(new Intent(this,BackupService.class));BackupScheduler.cancel(this);assets.clear();resetApi();
+                Settings.Session old=settings.session();settings.clear();BackupEngine.stopActive();stopService(new Intent(this,BackupService.class));BackupScheduler.cancel(this);clearLibraryAssets();resetApi();
                 if(old!=null)try{new NativeApi(old).post("logout",new JSONObject(),new RunControl(12000));}catch(Exception ignored){}
                 return snapshot();
             }
@@ -299,6 +301,46 @@ public final class MainActivity extends Activity {
             case "pause": requireSession(true);settings.pause(true);BackupEngine.stopActive();stopService(new Intent(this,BackupService.class));return snapshot();
             case "retry": {Settings.Session session=requireSession(true);TaskStore.get(this).retry(session.scope);return snapshot();}
             case "overview": {Settings.Session session=requireSession(false);return authenticatedGet(session,"overview");}
+            case "similarPhotos": {
+                Settings.Session session=requireSession(false);
+                String source=data.optString("source",""),mode=data.optString("mode","strict");
+                int page=data.optInt("page",0);
+                if(!source.isEmpty()&&(!Protocol.assetId(source)||!assets.containsKey(source)))throw new IllegalArgumentException("请刷新照片后重试");
+                if(!mode.matches("strict|standard|loose")||page<0)throw new IllegalArgumentException("相似照片筛选无效");
+                JSONObject result;
+                try{
+                    JSONObject query=new JSONObject().put("source",source).put("mode",mode).put("page",page);
+                    result=api(session).post("similar/search",query,new RunControl(35000));
+                }catch(Exception error){checkAuthentication(session,error);throw error;}
+                if(!settings.current(session))throw new SecurityException("登录身份已改变");
+                JSONArray groups=result.getJSONArray("items");
+                if(groups.length()>4)throw new java.io.IOException("相似照片响应过大");
+                for(int i=0;i<groups.length();i++){
+                    JSONArray members=groups.getJSONObject(i).getJSONArray("members");
+                    if(members.length()>8)throw new java.io.IOException("相似照片分组过大");
+                    for(int j=0;j<members.length();j++){
+                        JSONObject member=members.getJSONObject(j);String id=member.getString("id");
+                        if(!Protocol.assetId(id)||!"image".equals(member.getString("category")))throw new java.io.IOException("照片信息无效");
+                        member.remove("references");
+                    }
+                }
+                // Keep the underlying library page available when the user closes the dialog.
+                synchronized(similarPage){
+                    if(!settings.current(session))throw new SecurityException("登录身份已改变");
+                    JSONObject sourceItem=assets.get(source);
+                    for(JSONObject old:similarPage)assets.remove(old.getString("id"),old);
+                    similarPage.clear();
+                    if(sourceItem!=null&&assets.putIfAbsent(source,sourceItem)==null)similarPage.add(sourceItem);
+                    for(int i=0;i<groups.length();i++){
+                        JSONArray members=groups.getJSONObject(i).getJSONArray("members");
+                        for(int j=0;j<members.length();j++){
+                            JSONObject item=members.getJSONObject(j);
+                            if(assets.putIfAbsent(item.getString("id"),item)==null)similarPage.add(item);
+                        }
+                    }
+                }
+                return result;
+            }
             case "assetMetadata": {
                 Settings.Session session=requireSession(false);String id=data.getString("id");if(!Protocol.assetId(id)||!assets.containsKey(id))throw new IllegalArgumentException("请刷新文件列表后重试");
                 return authenticatedGet(session,"assets/"+id+"/metadata");

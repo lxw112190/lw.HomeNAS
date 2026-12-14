@@ -303,3 +303,15 @@ input:focus,input:focus-visible,textarea:focus,textarea:focus-visible,select:foc
 
 /* Full metadata values stay selectable and wrap without expanding the preview header. */
 #media-details dd{min-width:0;white-space:normal;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+
+#similar-photos{overflow:auto}
+#similar-photos .section-title{gap:6px;flex-wrap:wrap;margin-bottom:12px}
+#similar-photos .section-title h2{flex:1;white-space:nowrap}
+#similar-photos .section-title button{white-space:nowrap;padding:6px 10px;min-height:38px}
+#similar-photos .choice-trigger{width:100%}
+#similar-photos .pager{display:flex;flex-wrap:wrap;gap:6px}
+#similar-photos .pager button{min-width:0;padding-inline:8px}
+.similar-mobile{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:14px 0;border-top:1px solid #dde4dd}
+.similar-mobile button{display:flex;flex-direction:column;gap:6px;white-space:normal;overflow-wrap:anywhere;min-width:0;padding:6px}
+.similar-mobile img{width:100%;height:110px;object-fit:contain}
+.similar-mobile span,.similar-mobile small{max-width:100%}

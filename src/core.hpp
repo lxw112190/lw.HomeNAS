@@ -19,7 +19,7 @@ namespace nas {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 using Params = std::vector<std::string>;
-constexpr const char* Version = "1.5.1";
+constexpr const char* Version = "1.6.0";
 inline constexpr const char* TimelineClock = "(CASE WHEN taken>0 THEN taken WHEN modified>0 THEN modified ELSE created END)";
 inline std::string literalSearch(const std::string& value) {
     std::string result="%";for(char c:value){if(c=='%'||c=='_'||c=='\\')result+='\\';result+=c;}return result+'%';
@@ -53,6 +53,11 @@ std::string readText(const fs::path& path, size_t maximum = 65536);
 void writeText(const fs::path& path, const std::string& data);
 void consoleText(const std::string& utf8, bool error = false);
 fs::path executableDirectory();
+struct PhotoPrint {
+    uint64_t phash=0, dhash=0;
+    unsigned width=0, height=0, color=0, detail=0;
+};
+PhotoPrint photoPrint(const fs::path& input);
 json imageMetadata(const fs::path& input);
 void generateVideoThumbnail(const fs::path& executable,const fs::path& input,const fs::path& output,const std::atomic<bool>& stopping);
 std::vector<std::string> ipv4Addresses();
@@ -142,7 +147,7 @@ public:
     Identity taskIdentity(const json& task);
     json folderPeople(const Identity& who);
     json folderPolicy(const std::string& id,const json* input,const Identity& who);
-    json folder(const std::string& id,const Identity& who,bool write=false);
+    json folder(const std::string& id,const Identity& who,bool write=false,bool stats=true);
     json folderItems(const std::string& id,const std::string& before,const std::string& type,const std::string& search,const Identity& who,const std::string& sort="");
     json changeFolder(const std::string& id,const std::string& action,const json& input,const Identity& who);
     json folderMoveOptions(const json& input,const Identity& who);
@@ -155,7 +160,11 @@ public:
     std::string duplicateWhere(const json& input,const Identity& who,Params& args);
     json duplicateReferences(const std::string& id,const Identity& who);
     json duplicates(const json& input,const Identity& who,bool members);
-    json cleanDuplicates(const json& input,const Identity& who);
+    json cleanDuplicates(const json& input,const Identity& who,bool similar=false);
+    json similarPhotos(const json& input,const Identity& who);
+    json similarityStatus(const Identity& who,const std::string& action="");
+    json ignorePair(const json& input,const Identity& who);
+    bool similarPair(const std::string& a,const std::string& b,const json& input);
     json recycle(const json& input,const Identity& who,bool restore);
     json recycled(const std::string& before,const std::string& type,const std::string& search,const Identity& who);
     json purgeAsset(const std::string& id,const json& input,const Identity& who);
@@ -166,7 +175,11 @@ public:
     std::atomic<bool> stopping{false};
     std::atomic<unsigned> activeUploads{0};
 private:
-    std::thread worker_, videoWorker_, metadataWorker_, maintenanceWorker_, scheduleWorker_;
+    void initializeSimilarity();
+    void similarityWorker();
+    std::timed_mutex similaritySearch_;
+    std::mutex similarityControl_;
+    std::thread similarityThread_, worker_, videoWorker_, metadataWorker_, maintenanceWorker_, scheduleWorker_;
     std::mutex maintenanceStateMutex_;
     json healthState_, backupSchedule_;
     std::atomic<unsigned> healthEpoch_{0};

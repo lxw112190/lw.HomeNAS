@@ -21,7 +21,7 @@ void Store::initializeFolders(){
         rebuildFolderTree();
     });
 }
-json Store::folder(const std::string& id,const Identity& who,bool write){
+json Store::folder(const std::string& id,const Identity& who,bool write,bool includeStats){
     if(!folderId(id))throw Error(400,"INVALID_FOLDER","文件夹标识无效");
     auto rows=db.query(folderFields+"WHERE f.id=? AND f.deleted=0",{id});if(rows.empty()){if(!db.query("SELECT id FROM folders WHERE id=? AND deleted=1",{id}).empty())throw Error(403,"FOLDER_UNAVAILABLE","目标目录已删除，请重新选择");throw Error(404,"FOLDER_NOT_FOUND","文件夹不存在");}
     auto row=rows[0];int level=std::stoi(db.query("SELECT "+folderAccessSql("'"+id+"'",who)+" AS level")[0]["level"].get<std::string>());if(level<1)throw Error(403,"FOLDER_ACCESS_DENIED","无权访问此目录，请重新选择；不会改存默认目录");bool writable=level>=2;row["access_level"]=level;
@@ -29,7 +29,7 @@ json Store::folder(const std::string& id,const Identity& who,bool write){
     row["is_default"]=id=="default";row["can_write"]=writable;row["can_edit"]=level>=3&&id!="default";
     if(write&&!writable)throw Error(403,"FOLDER_OWNER_REQUIRED","需要目标目录的可整理或管理权限");
     // Upload permission checks must not recount a large destination folder per file.
-    if(!write){row["child_count"]=db.query("SELECT count(*) AS n FROM folders f WHERE f.parent_id=? AND f.deleted=0 AND "+folderAccessSql("f.id",who)+">=1",{id})[0]["n"];auto stats=db.query("SELECT count(*) AS item_count,COALESCE(sum(a.size),0) AS total_bytes,COALESCE(sum(a.category='image'),0) AS photo_count,COALESCE(sum(a.category='video'),0) AS video_count FROM folder_items i JOIN assets a ON a.id=i.asset_id AND a.state='READY' AND NOT EXISTS(SELECT 1 FROM asset_trash t WHERE t.asset_id=a.id) WHERE i.folder_id=? AND "+assetAccessSql("a",who)+"",{id})[0];for(auto it=stats.begin();it!=stats.end();++it)row[it.key()]=it.value();}return row;
+    if(!write&&includeStats){row["child_count"]=db.query("SELECT count(*) AS n FROM folders f WHERE f.parent_id=? AND f.deleted=0 AND "+folderAccessSql("f.id",who)+">=1",{id})[0]["n"];auto stats=db.query("SELECT count(*) AS item_count,COALESCE(sum(a.size),0) AS total_bytes,COALESCE(sum(a.category='image'),0) AS photo_count,COALESCE(sum(a.category='video'),0) AS video_count FROM folder_items i JOIN assets a ON a.id=i.asset_id AND a.state='READY' AND NOT EXISTS(SELECT 1 FROM asset_trash t WHERE t.asset_id=a.id) WHERE i.folder_id=? AND "+assetAccessSql("a",who)+"",{id})[0];for(auto it=stats.begin();it!=stats.end();++it)row[it.key()]=it.value();}return row;
 }
 std::string Store::resolveFolder(const std::string& id,const Identity& who){
     if(!folderId(id))throw Error(400,"INVALID_FOLDER","文件夹标识无效");

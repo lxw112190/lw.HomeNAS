@@ -12,8 +12,20 @@ globalThis.HomeNasDuplicates=(()=>{
   const controls=el('div','','duplicates-controls'),scopeLabel=el('label','范围'),scope=el('select'),typeLabel=el('label','类型'),type=el('select');
   for(const [value,text] of [['','当前账号可见的全部资料'],...(where?[[where.id,'当前文件夹及子目录：'+(where.full_path||where.name)]]:[])]){const o=el('option',text);o.value=value;scope.append(o);}scope.value=where?.id||'';
   for(const [value,text] of [['image','照片'],['video','视频'],['file','其他文件'],['all','全部类型']]){const o=el('option',text);o.value=value;type.append(o);}scopeLabel.append(scope);typeLabel.append(type);controls.append(scopeLabel,typeLabel);dialog.append(controls);
+  const directories=new Map(),chips=el('div','','scope-chips');dialog.append(chips);
+  button(controls,'添加查找目录',async()=>{
+   const t=serial,f=await collectionView.browseFolder();if(!f||!valid(t))return;
+   if(!directories.size&&scope.value)directories.set(where.id,where);
+   if(directories.size>=16)throw Error('最多选择16个目录');
+   directories.set(f.id,f);return updateFolders();
+  });
+  function updateFolders(){
+   scopeLabel.hidden=!!directories.size;scope.value='';chips.replaceChildren();
+   for(const f of directories.values())button(chips,(f.full_path||f.name)+' ×',()=>{directories.delete(f.id);return updateFolders();});
+   return change();
+  }
   const content=el('div','','duplicates-content'),status=el('p','','fine');status.setAttribute('role','status');dialog.append(content,status);document.body.append(dialog);dialog.addEventListener('cancel',e=>{e.preventDefault();if(!busy)reset();});dialog.showModal();
-  const change=()=>{currentScope={folder_id:scope.value,type:type.value};group=null;keep=null;chosen.clear();groupPage=memberPage=0;return load();};scope.onchange=type.onchange=()=>change().catch(e=>status.textContent=e.message);change().catch(e=>status.textContent=e.message);
+  const change=()=>{currentScope={folder_id:scope.value,folder_ids:[...directories.keys()].join(','),type:type.value};group=null;keep=null;chosen.clear();groupPage=memberPage=0;return load();};scope.onchange=type.onchange=()=>change().catch(e=>status.textContent=e.message);change().catch(e=>status.textContent=e.message);
  }
  function lock(value){busy=value;if(!dialog)return;for(const n of dialog.querySelectorAll('button,select,input')){if(value){if(n.dataset.wasDisabled===undefined)n.dataset.wasDisabled=String(n.disabled);n.disabled=true;}else if(n.dataset.wasDisabled!==undefined){n.disabled=n.dataset.wasDisabled==='true';delete n.dataset.wasDisabled;}}}
  async function load(before=''){
@@ -36,7 +48,7 @@ globalThis.HomeNasDuplicates=(()=>{
     }
     const summary=el('p','','duplicate-selection');box.append(summary);button(box,'确认清理所选副本',clean).classList.add('action-danger');renderChoices();
    }
-   const pager=el('div','','pager'),page=group?memberPage:groupPage;const first=button(pager,'首页',()=>load());first.disabled=!page;const prev=button(pager,'上一页',()=>load('@page:'+(page-1)));prev.disabled=!page;pager.append(el('span','第 '+(page+1)+' 页'));const next=button(pager,'下一页',()=>load(data.next));next.disabled=!data.next;box.append(pager);
+   const pager=el('div','','pager'),page=group?memberPage:groupPage;const first=button(pager,'首页',()=>load());first.disabled=!page;const prev=button(pager,'上一页',()=>load('@page:'+(page-1)));prev.disabled=!page;pager.append(el('span','第 '+(page+1)+' 页'));const next=button(pager,'下一页',()=>load(data.next));next.disabled=!data.next;const last=button(pager,'尾页',()=>load('@last'));last.disabled=!data.next;box.append(pager);
   }finally{if(valid(t))lock(false);}
  }
  function renderChoices(){if(!dialog)return;for(const check of dialog.querySelectorAll('[data-asset-id]'))check.checked=chosen.has(check.dataset.assetId);

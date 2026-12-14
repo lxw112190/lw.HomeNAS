@@ -4,9 +4,19 @@
 
 Turn a Windows PC into a home backup server for photos, videos, documents and recordings. The server uses **C++17 and cpp-httplib**, with a browser management UI and an Android client built around native Java and trusted local WebView pages.
 
-**Current source: 1.5.1 · Android versionCode 34 · native protocol 15.** Download publicly available packages from [Releases](https://github.com/lxw112190/lw.HomeNAS/releases). Source version, successful CI builds and target-phone verification are separate states.
+**Current source: 1.6.0 · Android versionCode 35 · native protocol 16.** Download publicly available packages from [Releases](https://github.com/lxw112190/lw.HomeNAS/releases). Source version, successful CI builds and target-phone verification are separate states.
 
 [Downloads](https://github.com/lxw112190/lw.HomeNAS/releases) · [Actions and APKs](https://github.com/lxw112190/lw.HomeNAS/actions) · [Web usage](#web-usage) · [Deployment](deploy/README.md) · [API](docs/API.md)
+
+## Similar photo review in 1.6.0
+
+Open **Photos and files → Similar photos** or start from a photo preview. Android can browse candidates and open originals. Use the Web interface to review and organize them.
+
+- Strict matching is the default. Standard and loose modes broaden the search. Select up to 16 visible folder trees and filter by date. Exact duplicates also support multiple folders.
+- Compare originals side by side before selecting any photos. Recommendations consider resolution, image detail, capture metadata and file size. Ignoring a pair is personal and reversible.
+- Uploads continue normally. Web checks the latest 200 new photos in the current session for possible matches. Cleanup rechecks permissions, references, visual matches and each original's SHA256. Trash hides the selected photos across folders and albums until restored. It does not immediately free disk space.
+- Background indexing prioritizes new photos and persists progress. Admins can pause, resume, cancel pending work or retry failed decoding. After cancellation new photos are still processed. Resume restores cancelled work. Counts cover the account's visible library.
+- The native C++ implementation uses WIC, perceptual and difference hashes, color and aspect ratio. [imagededup](https://github.com/idealo/imagededup) served as an algorithm reference. No Python runtime, model download or cloud processing is required. Only the first frame is analyzed. Heavy crops can be missed and burst photos or screenshots can be false positives. SHA256 and size still determine exact duplicates.
 
 ## Changes in 1.5.1
 
@@ -189,7 +199,7 @@ Revoked/deleted destinations stop transfers without switching them to the shared
 1. Stop the service or foreground process and keep a complete backup of the current configuration and data.
 2. Replace application files, Web assets, deployment tools and the bundled `client-release` directory. Preserve the existing `config` and `data`; fresh-install defaults must not overwrite existing accounts or settings.
 3. Start the server to migrate the catalog and publish the bundled APK. The 1.4 folder features require a 1.4.0 or newer server and the matching updated Android client; a Web-resource update alone cannot add the native bridge methods to an older APK.
-4. The current matching client source is 1.5.1 / code34 / nativeApi15. Install the same-signature APK over the previous version. Accounts and queues are retained; the new APK returns to its builtin UI once. An inaccessible destination stops rather than falling back to the shared default.
+4. The current matching client source is 1.6.0 / code35 / nativeApi16. Install the same-signature APK over the previous version. Accounts and queues are retained; the new APK returns to its builtin UI once. An inaccessible destination stops rather than falling back to the shared default.
 5. Existing folders retain their old shared policy. Review membership before restricting access. Never reopen an upgraded catalog with an older server binary. Keep the old installation until the upgraded instance is verified.
 
 ## Build and CI
@@ -223,8 +233,8 @@ After committing the source:
 ```powershell
 python tools/check-version.py
 git push origin main
-git tag -a v1.5.1 -m "Release v1.5.1"
-git push origin v1.5.1
+git tag -a v1.6.0 -m "Release v1.6.0"
+git push origin v1.6.0
 ```
 
 Lightweight and annotated tags are supported. Published releases and assets remain unchanged; do not reuse published tags. Assets are uploaded to a draft and made public only after verification. Failed jobs can be retried within the same run; expired artifacts require a fresh complete build.

@@ -186,3 +186,14 @@ policy为private/restricted/public/inherit，一级不接受inherit。restricted
 | `GET admin/history?before=...` | 最新操作每页50条，next 为序号；最多保留10000条 |
 
 健康检查状态：IDLE/RUNNING/PAUSED/INTERRUPTED/CANCELLED/COMPLETED。检查只报告，不改原件；重启的 RUNNING 转 INTERRUPTED，需显式 resume。定时快照默认关闭；保留策略只处理 automatic=true 的数据库快照，不处理手动快照和原件。
+
+## 1.6.0 相似照片
+
+所有接口均要求登录。路径相对 `/api/v1/`。原件和缩略图沿用现有鉴权接口。
+
+- `GET similar/status` 返回可见全库的 total、pending、skipped、cancelled 及扫描状态 state。数字计数为十进制字符串。
+- `POST similar/scan` 仅限管理员。action 支持 pause、resume、cancel、retry。cancel 取消待分析项，保留结果和新入库扫描，resume 恢复取消项。
+- `POST similar/search` 接受 mode（strict、standard、loose）、page（从 0 开始）、source（按照片 ID 查找）、ignored（仅当前账号的忽略记录）、folder_ids（至多 16 个目录 ID，以逗号分隔）、from 和 to（毫秒，下界含、上界不含）。可用 recent 指定至多 200 个新上传 ID，summary 只查统计。返回 groups、page、last 和 items，每页最多 4 组，每组最多 8 张，超出时重复展示基准。members 首项为基准，recommended_id 仅作提示。等级不代表概率。普通分组对相同摘要仅取一个代表，成员直接与基准比对。
+- `POST similar/ignore` 接受 first、second、mode 和 undo。忽略以账号和两个原件 ID 记录，删除原件后随之移除。
+- `POST similar/trash` 沿用 duplicates/trash 的 keep_id、keep_stamp、remove 和 confirm_references，必须再提供 type=image、confirm_different=true 和查找时的 mode、目录与时间范围。保留项与每张待清理照片必须直接相似。每张照片按自身的摘要复核，整批通过后移入回收站。
+- 精确查重也支持 folder_ids，与单目录 folder_id 互斥。所有目录范围都包含子目录。

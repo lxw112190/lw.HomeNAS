@@ -63,8 +63,8 @@ function render(s){globalThis.HomeNasLibraryTools?.render(s);
   const mediaChanged=current?.scope===s.scope&&current?.mediaRevision!==undefined&&s.mediaRevision!==current.mediaRevision;
   if(current?.scope!==s.scope){globalThis.HomeNasTimeline?.reset();queueHistory=[''];queuePosition=0;queueNext='';$('queue-filter').value='active';}
   if(s.user&&s.queueCursor!==undefined&&(s.queueCursor!==(queueHistory[queuePosition]||'')||s.queueFilter!==$('queue-filter').value))return;
-  if(current?.scope!==s.scope){cancelRename();collectionView.reset();closeMedia();pickerChoice.clear();pickerDays.clear();pickerMonths=[];enqueueState='IDLE';$('picker-months').replaceChildren();$('picker-days').replaceChildren();pickerSelection();$('library').replaceChildren();$('albums').replaceChildren();albumLoaded=false;cursor='';$('more').hidden=true;}
-  const targetChanged=current?.backupFolderId!==s.backupFolderId;const first=current===null,wasSignedIn=!!current?.user;current=s;if(wasSignedIn!==!!s.user)document.querySelectorAll('.settings-group').forEach(n=>n.open=false);page(first||wasSignedIn!==!!s.user?(s.user?'backup':'login'):activePage);$('login-server').textContent=s.connectionAddress||s.endpoint||$('resolved-endpoint').textContent;$('back-login').hidden=!!s.user;const modern=Number(s.nativeApi||1)>=2;for(const id of ['queue-filter','library-type','library-search','library-search-button'])$(id).hidden=!modern;$('version').textContent=s.version||'';$('connection').textContent=({admin:'管理员',member:'普通用户',viewer:'只读用户'}[s.role]||'');$('profile-name').textContent=s.user||'我的账号';$('library-search-form').hidden=!modern;const capabilities=Number(s.nativeApi||1);$('choose-media').hidden=!s.canUpload||capabilities<3;$('choose').classList.toggle('primary',capabilities<3);$('choose').textContent=capabilities<3?'添加照片 / 文件':'选择其他文件';$('library-order').disabled=capabilities<3;
+  if(current?.scope!==s.scope){document.querySelector("#similar-photos")?.close();cancelRename();collectionView.reset();closeMedia();pickerChoice.clear();pickerDays.clear();pickerMonths=[];enqueueState='IDLE';$('picker-months').replaceChildren();$('picker-days').replaceChildren();pickerSelection();$('library').replaceChildren();$('albums').replaceChildren();albumLoaded=false;cursor='';$('more').hidden=true;}
+  const targetChanged=current?.backupFolderId!==s.backupFolderId;const first=current===null,wasSignedIn=!!current?.user;current=s;if(wasSignedIn!==!!s.user)document.querySelectorAll('.settings-group').forEach(n=>n.open=false);page(first||wasSignedIn!==!!s.user?(s.user?'backup':'login'):activePage);$('login-server').textContent=s.connectionAddress||s.endpoint||$('resolved-endpoint').textContent;$('back-login').hidden=!!s.user;const modern=Number(s.nativeApi||1)>=2;for(const id of ['queue-filter','library-type','library-search','library-search-button'])$(id).hidden=!modern;$('version').textContent=s.version||'';$('connection').textContent=({admin:'管理员',member:'普通用户',viewer:'只读用户'}[s.role]||'');$('profile-name').textContent=s.user||'我的账号';$('library-search-form').hidden=!modern;const capabilities=Number(s.nativeApi||1);if($('library-similar'))$('library-similar').hidden=capabilities<16;$('choose-media').hidden=!s.canUpload||capabilities<3;$('choose').classList.toggle('primary',capabilities<3);$('choose').textContent=capabilities<3?'添加照片 / 文件':'选择其他文件';$('library-order').disabled=capabilities<3;
   if(!(s.transfer?.running&&/^(正在备份|正在上传|计算文件摘要|校验文件|电脑完整校验)/.test(s.message||'')))showMessage(s.message||'');$('access').textContent=s.access||'';$('album-hint').textContent=s.access||'';pickerAccess();
   $('backup-folder').textContent='新备份保存到：'+(s.backupFolderName||'默认文件夹')+'　›';$('auto-backup-folder').textContent='自动备份到：'+(s.backupFolderName||'默认文件夹')+'　›';$('picker-target').textContent='备份到：'+(activePage==='picker'?pickerTargetName:s.backupFolderName||'默认文件夹');
   if(targetChanged&&activePage==='picker'){pickerRefreshPending=true;if(!pickerBusy)queueMicrotask(()=>loadPicker());}
@@ -111,7 +111,7 @@ function fileDay(value){const time=Number(value);return time>0?new Date(time).to
 let previewItem=null,photoZoom=null,mediaGeneration=0;
 function closeMedia(){++mediaGeneration;photoZoom?.destroy();photoZoom=null;for(const media of $('media-content').querySelectorAll('video,audio')){media.pause();media.removeAttribute('src');media.load();}$('media-content').replaceChildren();if($('media-dialog').open)$('media-dialog').close();previewItem=null;if(Number(current?.nativeApi||1)>=3)nativeCall('previewClose').catch(()=>{});}
 function previewMedia(item){
- closeMedia();const ticket=mediaGeneration;previewItem=item;$('media-metadata').open=false;let requestedMetadata=false;const session=current?.scope;$('media-metadata-state').textContent='';$('media-metadata').ontoggle=async()=>{if(!$('media-metadata').open||requestedMetadata||Number(current?.nativeApi||0)<8)return;requestedMetadata=true;$('media-metadata-state').textContent='正在读取…';try{const meta=await nativeCall('assetMetadata',{id:item.id});if(ticket!==mediaGeneration||previewItem?.id!==item.id||current?.scope!==session)return;for(const [label,value] of Object.entries(meta.image?.exif||{})){const labels={taken_at:'拍摄时间',camera_make:'相机品牌',camera_model:'相机型号',lens_model:'镜头',iso:'ISO',exposure_seconds:'曝光时间（秒）',f_number:'光圈',focal_length_mm:'焦距（mm）'};if(labels[label])$('media-details').append(element('dt',labels[label]),element('dd',String(value)));}$('media-metadata-state').textContent=Object.keys(meta.image?.exif||{}).length?'拍摄信息来自原件':'原件未提供可读取的拍摄信息';}catch(e){if(ticket===mediaGeneration&&previewItem?.id===item.id)$('media-metadata-state').textContent=e.message;}};const neighbors=[...document.querySelectorAll('#library [data-item]')].map(n=>JSON.parse(n.dataset.item)),at=neighbors.findIndex(n=>n.id===item.id);for(const [id,offset] of [['media-prev',-1],['media-next',1]]){$(id).disabled=at<0||!neighbors[at+offset];$(id).onclick=()=>neighbors[at+offset]&&previewMedia(neighbors[at+offset]);}$('media-rename').hidden=!item.can_rename||Number(current?.nativeApi||0)<5;$('media-rename').onclick=()=>renameFile(item);$('media-title').textContent=item.name;$('media-title').title=item.name;$('media-runtime').textContent='正在加载预览…';$('media-details').replaceChildren();
+ closeMedia();if($('media-similar')){$('media-similar').hidden=item.category!=='image'||Number(current?.nativeApi||0)<16;$('media-similar').onclick=()=>{closeMedia();showSimilar(item.id);};}const ticket=mediaGeneration;previewItem=item;$('media-metadata').open=false;let requestedMetadata=false;const session=current?.scope;$('media-metadata-state').textContent='';$('media-metadata').ontoggle=async()=>{if(!$('media-metadata').open||requestedMetadata||Number(current?.nativeApi||0)<8)return;requestedMetadata=true;$('media-metadata-state').textContent='正在读取…';try{const meta=await nativeCall('assetMetadata',{id:item.id});if(ticket!==mediaGeneration||previewItem?.id!==item.id||current?.scope!==session)return;for(const [label,value] of Object.entries(meta.image?.exif||{})){const labels={taken_at:'拍摄时间',camera_make:'相机品牌',camera_model:'相机型号',lens_model:'镜头',iso:'ISO',exposure_seconds:'曝光时间（秒）',f_number:'光圈',focal_length_mm:'焦距（mm）'};if(labels[label])$('media-details').append(element('dt',labels[label]),element('dd',String(value)));}$('media-metadata-state').textContent=Object.keys(meta.image?.exif||{}).length?'拍摄信息来自原件':'原件未提供可读取的拍摄信息';}catch(e){if(ticket===mediaGeneration&&previewItem?.id===item.id)$('media-metadata-state').textContent=e.message;}};const neighbors=[...document.querySelectorAll('#library [data-item]')].map(n=>JSON.parse(n.dataset.item)),at=neighbors.findIndex(n=>n.id===item.id);for(const [id,offset] of [['media-prev',-1],['media-next',1]]){$(id).disabled=at<0||!neighbors[at+offset];$(id).onclick=()=>neighbors[at+offset]&&previewMedia(neighbors[at+offset]);}$('media-rename').hidden=!item.can_rename||Number(current?.nativeApi||0)<5;$('media-rename').onclick=()=>renameFile(item);$('media-title').textContent=item.name;$('media-title').title=item.name;$('media-runtime').textContent='正在加载预览…';$('media-details').replaceChildren();
  for(const [key,value] of [['文件名',item.name],['大小',bytes(item.size)],['格式',item.mime||item.category],['文件时间',fileDate(item.modified)],['入库时间',fileDate(item.created)],['校验摘要',item.sha256||'未提供']])$('media-details').append(element('dt',key),element('dd',value));
  const modern=Number(current?.nativeApi||1)>=3,isAudio=(item.mime||'').startsWith('audio/'),isVideo=item.category==='video';let media;
  if(item.category==='image'){media=document.createElement('img');media.alt=item.name;media.src=modern?`/media/${item.id}`:`/thumb/${item.id}.jpg`;media.onload=()=>{if(ticket===mediaGeneration)$('media-runtime').textContent=(modern?'尺寸':'缩略图尺寸')+` ${media.naturalWidth} × ${media.naturalHeight}`;};}
@@ -236,11 +236,12 @@ function renderTransfer(s){
 }
 const choiceButtons=new Map();let choiceSource=null;
 function syncChoices(){for(const [select,button] of choiceButtons){button.hidden=select.hidden;button.disabled=select.disabled;const label=select.selectedOptions[0]?.textContent||'请选择';button.querySelector('span').textContent=label;}}
-for(const select of document.querySelectorAll('select')){
+function bindChoice(select){
  select.classList.add('choice-native');const button=element('button','','choice-trigger');button.type='button';button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-expanded','false');button.setAttribute('aria-label',select.getAttribute('aria-label')||select.closest('label')?.querySelector('span')?.textContent||'选择选项');button.append(element('span',''),icon('chevron'));select.after(button);choiceButtons.set(select,button);
  const sync=()=>{syncChoices();if(choiceSource===select&&select.disabled&&$('choice-dialog').open)$('choice-dialog').close();};new MutationObserver(sync).observe(select,{attributes:true,childList:true,subtree:true});select.addEventListener('change',sync);
  button.onclick=()=>{choiceSource=select;$('choice-title').textContent=button.getAttribute('aria-label');$('choice-options').replaceChildren();for(const option of select.options){if(option.hidden)continue;const item=element('button',option.textContent,'choice-option');item.type='button';item.disabled=option.disabled;item.setAttribute('role','option');item.setAttribute('aria-selected',String(option.selected));if(option.selected)item.append(element('span','✓'));item.onclick=()=>{select.value=option.value;$('choice-dialog').close();syncChoices();select.dispatchEvent(new Event('change',{bubbles:true}));};$('choice-options').append(item);}button.setAttribute('aria-expanded','true');$('choice-dialog').showModal();};
 }
+for(const select of document.querySelectorAll('select'))bindChoice(select);
 $('choice-dialog').addEventListener('close',()=>{if(choiceSource)choiceButtons.get(choiceSource)?.setAttribute('aria-expanded','false');choiceSource=null;});syncChoices();
 
 // Virtual collections share originals; server remains authoritative for ownership and writes.
@@ -249,6 +250,7 @@ for(const id of ['backup-folder','auto-backup-folder'])$(id).onclick=async()=>{t
 
 // Hardware/system back and toolbar back follow the same application hierarchy.
 window.homeNasBack=()=>{
+ if($('choice-dialog').open){$('choice-dialog').close();return;}
  const dialogs=[...document.querySelectorAll('dialog[open]')];
  if(dialogs.length){const d=dialogs[dialogs.length-1];if(d.id==='media-dialog')closeMedia();else d.close();return;}
  const focused=document.activeElement;if(focused?.matches('input,textarea,select'))focused.blur();
@@ -297,3 +299,46 @@ function initCompactLibrary(){
  const quick=element('div','','library-quick');if(pick)quick.append(pick);quick.append(options);bar.append(quick);
  for(const n of [page.querySelector('.library-toolbar'),actions,bar.querySelector('strong'),bar.querySelector('.collection-description'),page.querySelector('.timeline-tools')])if(n)body.append(n);
 }
+
+function showSimilar(source=''){
+ const scope=current?.scope,d=element('dialog','','sheet'),head=element('div','','section-title');
+ d.id='similar-photos';d.setAttribute('aria-label','相似照片');
+ const mode=element('select',''),status=element('p','','caption'),list=element('div',''),pager=element('div','','pager');
+ mode.setAttribute('aria-label','相似程度');
+ for(const [id,title] of [['strict','严格'],['standard','标准'],['loose','宽松']])mode.append(new Option(title,id));
+ function command(parent,text,fn){
+  const b=element('button',text,'secondary');b.type='button';b.onclick=fn;parent.append(b);return b;
+ }
+ head.append(element('h2',source?'查找相似照片':'相似照片'));const dismiss=command(head,'关闭',()=>d.close());
+ d.append(head,mode,status,list,pager);document.body.append(d);bindChoice(mode);syncChoices();
+ d.onclose=()=>{if(choiceSource===mode)$('choice-dialog').close();choiceButtons.delete(mode);d.remove();};d.showModal();
+ let sequence=0;
+ async function fetchPage(page){
+  const ticket=++sequence,valid=()=>d.open&&scope===current?.scope&&ticket===sequence;
+  list.replaceChildren();pager.replaceChildren();status.textContent='正在查找已分析的照片…';
+  try{
+   const result=await nativeCall('similarPhotos',{source,mode:mode.value,page});
+   if(!valid())return;
+   status.textContent=({pending:'这张照片正在等待分析。',cancelled:'已取消分析。',skipped:'照片暂时无法解码。'})[result.source_state]||
+    (result.groups?'共 '+result.groups+' 组候选，点照片查看原图。请在电脑网页上整理。':'已分析的照片中没有找到相似候选。');
+   for(const group of result.items){
+    const grid=element('div','','similar-mobile');
+    for(const item of group.members){
+     const card=command(grid,'',()=>{d.close();previewMedia(item);}),img=element('img','');
+     img.alt=item.name;img.loading='lazy';img.src='/thumb/'+item.id+'.jpg';
+     card.append(img,element('span',item.name),element('small',item.width+' × '+item.height+' · '+bytes(item.size)));
+     if(item.id===group.recommended_id)card.append(element('small','推荐保留'));
+    }
+    list.append(grid);
+   }
+   if(result.last)for(const [name,index] of [['首页',0],['上一页',result.page-1],['下一页',result.page+1],['尾页',result.last]]){
+    const b=command(pager,name,()=>fetchPage(index));b.disabled=index===result.page||index<0||index>result.last;
+   }
+   d.scrollTop=0;
+  }catch(e){if(valid())status.textContent='请确认电脑端已升级至 1.6.0 或更高版本。'+e.message;}
+ }
+ mode.onchange=()=>fetchPage(0);
+ command(head,'刷新',()=>fetchPage(0));head.append(dismiss);
+ fetchPage(0);
+}
+if($('library-similar'))$('library-similar').onclick=()=>showSimilar();
