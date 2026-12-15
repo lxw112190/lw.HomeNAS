@@ -19,7 +19,7 @@ namespace nas {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 using Params = std::vector<std::string>;
-constexpr const char* Version = "1.6.0";
+constexpr const char* Version = "1.6.1";
 inline constexpr const char* TimelineClock = "(CASE WHEN taken>0 THEN taken WHEN modified>0 THEN modified ELSE created END)";
 inline std::string literalSearch(const std::string& value) {
     std::string result="%";for(char c:value){if(c=='%'||c=='_'||c=='\\')result+='\\';result+=c;}return result+'%';
@@ -117,6 +117,7 @@ public:
                     uint64_t size, const std::string& digest,
                     const std::function<bool(const std::function<bool(const char*, size_t)>&)>& reader);
     json complete(const std::string& id, const Identity& who);
+    json recoverDestination(const std::string& id,const json& input,const Identity& who);
     json cancel(const std::string& id, const Identity& who);
     json assets(const std::string& before, const std::string& category, const std::string& search, int limit = 60, const std::string& order = "created",const std::string& from="",const std::string& to="",const Identity* who=nullptr,const std::string& sort="");
     json calendar(const std::string& type,const std::string& search,int offset,const Identity* who=nullptr);
@@ -202,6 +203,8 @@ private:
     void finishPurge(const std::string& id);
     void process(const std::string& id);
     void makePreview(const json& asset);
+    json targetCopies(const std::string& hash,uint64_t size,const std::string& folder,const Identity& who);
+    json verifyTarget(const std::string& hash,uint64_t size,const std::string& folder,const Identity& who,std::unique_ptr<File>& held);
     void finishCommit(const json& task, const json& asset);
     void worker();
     void videoWorker();

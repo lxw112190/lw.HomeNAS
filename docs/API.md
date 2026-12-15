@@ -89,9 +89,11 @@ JSON POST 需要 `Content-Type: application/json`，不带数据时发送 `{}`�
 
 0.5：公共server信息新增 `backup_folders:true`。文件夹是逻辑关联，ID为 `default` 或48位小写十六进制。所有账号可浏览；管理员管理全部，member可写默认目录及自己创建的目录，viewer只读。默认目录不可改名或删除；其他目录名称按创建者去重。文件夹add/remove/move每次1至100个不重复文件ID，整批事务执行；从共享默认目录移出时，普通用户还必须有对应文件的已确认上传记录。文件夹管理权限不授予全局文件重命名权限。
 
-上传创建新增可选 `folder_id`，省略使用default。服务端保存原始请求目标，同一个client_task_id不能改变目标。新入库和内容去重都添加目录关联，重复引用幂等；原件可同时属于多个目录。删除目录使用墓碑，现有引用归入默认目录，正在上传或未开始请求的旧目标仍能回退。任务返回 `folder_id`（原始目标）、`effective_folder_id`、`folder_name` 和布尔 `folder_defaulted`，回退时必须向用户说明。
+上传创建可选 `folder_id`，省略使用 default。同一 client_task_id 不允许更换请求目标。复用 READY 任务前会检查当前目录关联、权限及原件 SHA256。文件已移走时可使用同一请求重新上传，旧任务 ID 仍可用于查询历史。目录内优先复用活动原件，只有回收站副本时返回 trashed=true。不同目录分别处理。
 
-Web上传目标接入后，`GET /api/v1/tasks` 和 `GET /api/v1/tasks/page` 也返回这四个目录字段，供历史记录展示。成员仍只返回自己的任务，管理员可查看全部。删除原目标时，历史任务保留folder_id，effective_folder_id变为default，folder_name为默认文件夹，folder_defaulted为true。目录名称反映当前名称，字段表示该上传任务的目标，不列举文件后来通过移动/添加获得的全部分类。
+删除含 UPLOADING、VERIFYING 或 COMMITTING 任务的目录返回 409 FOLDER_UPLOAD_PENDING。任务及历史列表的 folder_id 和 effective_folder_id 保留任务目标，folder_defaulted=false，不自动回退共享目录。
+
+旧版遗留的 VERIFYING 或 COMMITTING 任务若目标目录已删除，重启后转为 ERROR / FOLDER_UNAVAILABLE。仅原上传账号可调用 `POST /api/v1/uploads/{id}/recover-destination`，传入 `{"folder_id":"可写目标ID"}`。返回 202 表示已排队重新核验，必须继续查询至 READY。目标中已有相同内容时返回 409。
 
 `sources/status` 可附带 `folder_id`，每项增加 `in_folder`，同时核对原件存在和目录关联。不能仅凭全局READY跳过向另一个目录添加关联。默认未指定folder_id时保持旧响应兼容。旧客户端省略目录仍使用默认目录。升级会将现有READY原件补关联到默认目录，不移动内容文件；运行旧服务程序写入升级后的库会遗漏目录关联，不支持回退运行。
 # v1.0新增：回收站与移动来源
@@ -99,7 +101,7 @@ Web上传目标接入后，`GET /api/v1/tasks` 和 `GET /api/v1/tasks/page` 也�
 - `POST /api/v1/assets/trash`、`POST /api/v1/assets/restore`：JSON为 `{"asset_ids":["48位asset id"]}`，每批1至100项，整批事务；返回count/restored。管理员管理全部，member仅操作自己有上传记录的原件，恢复另要求本人删除；viewer拒绝。
 - `GET /api/v1/trash?before=&type=all&q=`：每页48项，返回items/next；按删除时间和id倒序，游标`deleted_at:id`。member仅列本人删除，管理员全部；不返回物理路径。
 - `GET /api/v1/assets/{id}/folders`：返回此活动原件当前所属的可浏览文件夹及can_write。移动使用已有 `POST /api/v1/folders/{source_id}/move`，提交asset_ids和target_id；指定来源之外的关联保持。
-- `POST /api/v1/sources/status`：回收站中的任务返回 `state:"TRASHED"`，区别于MISSING。原件保留、全局去重继续有效，客户端不应自动恢复或重新入队。
+- `POST /api/v1/sources/status`：回收站中的任务返回 `state:"TRASHED"`，区别于MISSING。原件保留、同目录去重继续有效，客户端不应自动恢复或重新入队。
 - `GET /api/v1/overview`新增trash.files/trash.bytes，表示保留的回收站记录和大小。library仅统计活动原件；磁盘available仍来自实际文件系统。
 
 回收站记录保留原件及分类，普通列表、封面、原件/元数据读取隐藏。无永久清空/自动到期；恢复仍检查原件存在及大小。错误批次回滚，状态已改变返回409。现有所有认证、请求体限制和角色约束继续生效。

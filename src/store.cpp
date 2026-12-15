@@ -113,7 +113,9 @@ Store::Store(Config value,bool startBackground) : config(std::move(value)), db(c
       CREATE TABLE IF NOT EXISTS album_items(album_id TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,asset_id TEXT NOT NULL REFERENCES assets(id),PRIMARY KEY(album_id,asset_id));
     )SQL");
     db.exec("CREATE INDEX IF NOT EXISTS asset_pending_video ON assets(created,id) WHERE state='READY' AND category='video' AND preview='PENDING';");
-    db.exec("CREATE INDEX IF NOT EXISTS asset_ready_timeline ON assets(created DESC,id DESC) WHERE state='READY'; CREATE INDEX IF NOT EXISTS asset_category_timeline ON assets(state,category,created DESC,id DESC); CREATE INDEX IF NOT EXISTS upload_user_timeline ON uploads(user_id,created DESC,id DESC); CREATE INDEX IF NOT EXISTS upload_timeline ON uploads(created DESC,id DESC);");db.exec("CREATE INDEX IF NOT EXISTS asset_file_time ON assets((CASE WHEN modified>0 THEN modified ELSE created END) DESC,id DESC) WHERE state='READY'; CREATE INDEX IF NOT EXISTS asset_category_file_time ON assets(category,(CASE WHEN modified>0 THEN modified ELSE created END) DESC,id DESC) WHERE state='READY';");db.exec("DROP INDEX IF EXISTS ready_digest; CREATE INDEX ready_digest ON assets(sha256,size) WHERE state='READY'");initializeTimeline();initializeMaintenance();initializeSimilarity();serverId=setting("server_id");if(startBackground){recover(); worker_=std::thread([this]{worker();});videoWorker_=std::thread([this]{videoWorker();});metadataWorker_=std::thread([this]{metadataWorker();});maintenanceWorker_=std::thread([this]{maintenanceWorker();});scheduleWorker_=std::thread([this]{scheduleWorker();});similarityThread_=std::thread([this]{similarityWorker();});}
+    db.exec("CREATE INDEX IF NOT EXISTS asset_ready_timeline ON assets(created DESC,id DESC) WHERE state='READY'; CREATE INDEX IF NOT EXISTS asset_category_timeline ON assets(state,category,created DESC,id DESC); CREATE INDEX IF NOT EXISTS upload_user_timeline ON uploads(user_id,created DESC,id DESC); CREATE INDEX IF NOT EXISTS upload_timeline ON uploads(created DESC,id DESC);");db.exec("CREATE INDEX IF NOT EXISTS asset_file_time ON assets((CASE WHEN modified>0 THEN modified ELSE created END) DESC,id DESC) WHERE state='READY'; CREATE INDEX IF NOT EXISTS asset_category_file_time ON assets(category,(CASE WHEN modified>0 THEN modified ELSE created END) DESC,id DESC) WHERE state='READY';");db.exec("DROP INDEX IF EXISTS ready_digest; CREATE INDEX ready_digest ON assets(sha256,size) WHERE state='READY'");
+    db.exec("CREATE INDEX IF NOT EXISTS uploads_pending_folder ON uploads(folder_id) WHERE state IN ('UPLOADING','VERIFYING','COMMITTING')");
+    initializeTimeline();initializeMaintenance();initializeSimilarity();serverId=setting("server_id");if(startBackground){recover(); worker_=std::thread([this]{worker();});videoWorker_=std::thread([this]{videoWorker();});metadataWorker_=std::thread([this]{metadataWorker();});maintenanceWorker_=std::thread([this]{maintenanceWorker();});scheduleWorker_=std::thread([this]{scheduleWorker();});similarityThread_=std::thread([this]{similarityWorker();});}
 }
 Store::~Store() { stopping=true; queueCondition_.notify_all();videoCondition_.notify_all(); if(worker_.joinable()) worker_.join();if(videoWorker_.joinable())videoWorker_.join();if(metadataWorker_.joinable())metadataWorker_.join();if(maintenanceWorker_.joinable())maintenanceWorker_.join();if(scheduleWorker_.joinable())scheduleWorker_.join();if(similarityThread_.joinable())similarityThread_.join(); }
 std::string Store::setting(const std::string& key) { auto rows=db.query("SELECT value FROM settings WHERE key=?",{key}); return rows.empty()?"":rows[0]["value"].get<std::string>(); }
@@ -202,17 +204,57 @@ json Store::taskRow(const std::string& id) {
     auto rows=db.query("SELECT * FROM uploads WHERE id=?",{id});if(rows.empty())throw Error(404,"UPLOAD_NOT_FOUND","上传任务不存在");auto row=rows[0];auto folders=db.query("SELECT id,name,deleted FROM folders WHERE id=?",{row["folder_id"]});bool unavailable=folders.empty()||folders[0]["deleted"]=="1";row["effective_folder_id"]=row["folder_id"];row["folder_name"]=unavailable?json("目录已删除，请重新选择"):folders[0]["name"];row["folder_defaulted"]=false;row["folder_unavailable"]=unavailable;row["trashed"]=!row["asset_id"].get<std::string>().empty()&&!db.query("SELECT asset_id FROM asset_trash WHERE asset_id=?",{row["asset_id"]}).empty();return row;
 }
 json Store::upload(const std::string& id,const Identity& who) {
-    auto task=taskRow(id);if(!who.admin&&task["user_id"]!=who.userId)throw Error(403,"USER_MISMATCH","不能访问其他账号的上传任务");if(task["state"]=="UPLOADING"||task["state"]=="VERIFYING"||task["state"]=="COMMITTING"){resolveFolder(task["folder_id"],who);if(task["error"].get<std::string>().rfind("FOLDER_",0)==0&&task["state"]!="UPLOADING"){db.exec("UPDATE uploads SET error='' WHERE id=?",{id});enqueue(id);}}if(!who.admin&&db.query("SELECT "+folderAccessSql("u.folder_id",who)+" AS n FROM uploads u WHERE u.id=?",{id})[0]["n"]=="0")task["folder_name"]="目标目录已不可访问";return cleanTask(task);
+    auto task=taskRow(id);
+    if(!who.admin&&task["user_id"]!=who.userId)throw Error(403,"USER_MISMATCH","不能访问其他账号的上传任务");
+    if(task["state"]=="READY" && !task["trashed"].get<bool>() &&
+       db.query("SELECT 1 FROM assets WHERE id=? AND state='READY'",{task["asset_id"]}).empty()){
+        task["state"]="ERROR";task["error"]="ORIGINAL_MISSING";
+    }
+    if(task["state"]=="UPLOADING"||task["state"]=="VERIFYING"||task["state"]=="COMMITTING"){resolveFolder(task["folder_id"],who);if(task["error"].get<std::string>().rfind("FOLDER_",0)==0&&task["state"]!="UPLOADING"){db.exec("UPDATE uploads SET error='' WHERE id=?",{id});enqueue(id);}}if(!who.admin&&db.query("SELECT "+folderAccessSql("u.folder_id",who)+" AS n FROM uploads u WHERE u.id=?",{id})[0]["n"]=="0")task["folder_name"]="目标目录已不可访问";return cleanTask(task);
 }
+json Store::targetCopies(const std::string& hash,uint64_t size,const std::string& folder,const Identity& who) {
+    return db.query("SELECT a.*,EXISTS(SELECT 1 FROM asset_trash t WHERE t.asset_id=a.id) AS trashed "
+        "FROM assets a WHERE a.sha256=? AND a.size=? AND a.state='READY' AND "+assetAccessSql("a",who)+
+        " AND EXISTS(SELECT 1 FROM folder_items i WHERE i.asset_id=a.id AND i.folder_id=?) "
+        "ORDER BY trashed ASC,a.id",{hash,std::to_string(size),folder});
+}
+
+json Store::verifyTarget(const std::string& hash,uint64_t size,const std::string& folder,const Identity& who,std::unique_ptr<File>& held) {
+    // Keep the Windows read handle open through commit. It denies writes and
+    // replacement while we hash outside SQLite's transaction and recheck scope.
+    for(const auto& row:targetCopies(hash,size,folder,who)) {
+        auto path=originalPath(row);
+        std::error_code ec;
+        if(fs::is_regular_file(path,ec)) {
+            auto file=std::make_unique<File>(path,false);
+            if(file->size()==size && hashFile(path,&stopping)==hash) {
+                held=std::move(file);
+                return row;
+            }
+        } else if(ec && ec!=std::errc::no_such_file_or_directory) {
+            throw Error(409,"ORIGINAL_UNREADABLE","无法读取原件，未确认备份成功");
+        }
+        db.exec("UPDATE assets SET state='MISSING' WHERE id=? AND state='READY' AND path=?",{row["id"],row["path"]});
+    }
+    return nullptr;
+}
+
 json Store::createUpload(const json& input,const Identity& who) {
     requireUpload(who);
     auto hash=normalizedHash(input),name=text(input,"name",512),client=text(input,"client_task_id",128),source=text(input,"source_key",1024);
     auto album=text(input,"album",256,true);auto size=number(input,"size"),modified=input.contains("modified")?number(input,"modified"):millis();
     if(size>config.maxFile || modified>static_cast<uint64_t>(INT64_MAX))throw Error(413,"FILE_TOO_LARGE","文件超过当前配置的大小上限");
     auto requested=input.contains("folder_id")?text(input,"folder_id",48):std::string("default");
+    resolveFolder(requested,who);
+    std::unique_ptr<File> held;
+    auto verified=verifyTarget(hash,size,requested,who,held);
     json result;
     db.transaction([&]{
         resolveFolder(requested,who);
+        auto copies=targetCopies(hash,size,requested,who);
+        if(!copies.empty() && (verified.is_null() || copies[0]["id"]!=verified["id"] || copies[0]["path"]!=verified["path"]))
+            throw Error(409,"TARGET_CHANGED","目标文件发生变化，请重试上传");
+        std::string assetId=copies.empty()?"":copies[0]["id"].get<std::string>();
         auto existing=db.query("SELECT * FROM uploads WHERE user_id=? AND client_task_id=? ORDER BY offset DESC",{who.userId,client});
         if(existing.empty()&&input.contains("legacy_client_task_id")){
             auto legacy=text(input,"legacy_client_task_id",128);
@@ -220,25 +262,26 @@ json Store::createUpload(const json& input,const Identity& who) {
         }
         if(!existing.empty()) {
             auto row=existing[0];if(row["sha256"]!=hash || number(row,"size")!=size || row["folder_id"]!=requested)throw Error(409,"TASK_ID_CONFLICT","同一个任务ID不能用于不同文件");
-            if(row["state"]=="READY"){
-                auto originals=db.query("SELECT * FROM assets WHERE id=? AND state='READY'",{row["asset_id"]});std::error_code ec;
-                if(originals.empty() || !fs::is_regular_file(originalPath(originals[0]),ec) || fs::file_size(originalPath(originals[0]),ec)!=size){
-                    db.exec("UPDATE assets SET state='MISSING' WHERE id=? AND state='READY'",{row["asset_id"]});
-                    db.exec("UPDATE uploads SET state='ERROR',error='ORIGINAL_MISSING' WHERE id=?",{row["id"]});
-                    row=taskRow(row["id"]);
-                }
+            if(row["state"]!="READY" || (!assetId.empty() && row["asset_id"]==assetId)) {
+                result=cleanTask(taskRow(row["id"]));
+                result["already_present"]=row["state"]=="READY"&&!result["trashed"].get<bool>();
+                return;
             }
-            result=cleanTask(taskRow(row["id"]));result["already_present"]=row["state"]=="READY"&&!result["trashed"].get<bool>();return;
-        }
-        auto assets=db.query("SELECT * FROM assets WHERE sha256=? AND size=? AND state='READY' AND "+assetAccessSql("assets",who)+" AND EXISTS(SELECT 1 FROM folder_items i WHERE i.asset_id=assets.id AND i.folder_id=?)",{hash,std::to_string(size),requested});
-        std::string assetId;
-        if(!assets.empty()) {
-            auto path=originalPath(assets[0]);std::error_code error;
-            if(fs::is_regular_file(path,error)&&fs::file_size(path,error)==size) assetId=assets[0]["id"].get<std::string>();
-            else db.exec("UPDATE assets SET state='MISSING' WHERE id=? AND state='READY'",{assets[0]["id"].get<std::string>()});
+            // Keep old task/source history intact. Only release the idempotency
+            // key when the old asset no longer represents this destination.
+            auto original=db.query("SELECT path FROM assets WHERE id=?",{row["asset_id"]});
+            std::error_code ec;
+            if(assetId.empty() && (original.empty() || !fs::is_regular_file(originalPath(original[0]),ec))) {
+                db.exec("UPDATE uploads SET state='ERROR',error='ORIGINAL_MISSING' WHERE id=?",{row["id"]});
+                result=cleanTask(taskRow(row["id"]));result["already_present"]=false;return;
+            }
+            db.exec("UPDATE uploads SET client_task_id=? WHERE id=?",{"retired-"+randomHex(),row["id"]});
         }
         if(assetId.empty()) {
-            if(!db.query("SELECT t.asset_id FROM asset_trash t JOIN assets a ON a.id=t.asset_id WHERE a.sha256=? AND a.size=? AND "+assetAccessSql("a",who),{hash,std::to_string(size)}).empty())throw Error(409,"ASSET_TRASHED","该文件在回收站且原件需要检查，请在电脑处理后再备份");
+            if(!db.query("SELECT 1 FROM asset_trash t JOIN assets a ON a.id=t.asset_id JOIN folder_items i ON i.asset_id=a.id "
+                "WHERE i.folder_id=? AND a.sha256=? AND a.size=? AND "+assetAccessSql("a",who)+" LIMIT 1",
+                {requested,hash,std::to_string(size)}).empty())
+                throw Error(409,"ASSET_TRASHED","该文件在目标目录的回收站且原件需要检查，请在电脑处理后再备份");
             auto reserved=db.query("SELECT COALESCE(SUM(size-offset),0) AS bytes FROM uploads WHERE state IN ('UPLOADING','VERIFYING','COMMITTING')");auto remaining=number(reserved[0],"bytes");
             auto available=fs::space(config.data).available;
             if(available<config.minFree || remaining>available-config.minFree || size>available-config.minFree-remaining)throw Error(507,"INSUFFICIENT_SPACE","电脑存储空间不足，已考虑未完成任务的容量预留");
@@ -295,6 +338,33 @@ json Store::complete(const std::string& id,const Identity& who) {
     if(task["state"]!="UPLOADING" || number(task,"offset")!=number(task,"size"))throw Error(409,"UPLOAD_INCOMPLETE","文件尚未完整上传");
     db.exec("UPDATE uploads SET state='VERIFYING',error='',updated=? WHERE id=?",{std::to_string(millis()),id});enqueue(id);return upload(id,who);
 }
+json Store::recoverDestination(const std::string& id,const json& input,const Identity& who) {
+    requireUpload(who);
+    auto target=text(input,"folder_id",48);
+    auto mutex=sessionMutex(id);std::lock_guard<std::mutex> guard(*mutex);
+    json result;
+    db.transaction([&]{
+        auto task=taskRow(id);
+        if(task["user_id"]!=who.userId)throw Error(403,"USER_MISMATCH","仅上传者可重新选择目录");
+        if(task["state"]!="ERROR" || task["error"]!="FOLDER_UNAVAILABLE" ||
+           !task["folder_unavailable"].get<bool>() || task["offset"]!=task["size"])
+            throw Error(409,"UPLOAD_STATE","该任务不需要恢复目录");
+        resolveFolder(target,who);
+        if(!targetCopies(task["sha256"],number(task,"size"),target,who).empty())
+            throw Error(409,"TARGET_CHANGED","目标目录已有相同内容，请检查目录及回收站");
+        bool committing=task["asset_id"]!="";
+        if(committing && db.query("SELECT 1 FROM assets WHERE id=? AND state='COMMITTING' AND sha256=? AND size=?",
+                                  {task["asset_id"],task["sha256"],task["size"]}).empty())
+            throw Error(409,"COMMIT_RECORD_MISSING","入库记录异常，请检查原件");
+        db.exec("UPDATE uploads SET folder_id=?,state=?,error='',updated=? WHERE id=?",
+                {target,committing?"COMMITTING":"VERIFYING",std::to_string(millis()),id});
+        audit(who,"upload.recover_destination",id,target);
+        result=cleanTask(taskRow(id));
+    });
+    enqueue(id);
+    return result;
+}
+
 json Store::cancel(const std::string& id,const Identity& who) {
     requireUpload(who);
     auto mutex=sessionMutex(id);std::unique_lock<std::mutex> lock(*mutex,std::try_to_lock);
@@ -307,12 +377,17 @@ json Store::cancel(const std::string& id,const Identity& who) {
 }
 void Store::finishCommit(const json& task,const json& assetRow) {
     db.transaction([&]{
-        taskIdentity(task);auto id=task["id"].get<std::string>(),assetId=assetRow["id"].get<std::string>();
+        auto who=taskIdentity(task);auto id=task["id"].get<std::string>(),assetId=assetRow["id"].get<std::string>();
+        if(assetRow["state"]=="READY") {
+            auto copies=targetCopies(task["sha256"],number(task,"size"),task["folder_id"],who);
+            if(copies.empty() || copies[0]["id"]!=assetId || copies[0]["path"]!=assetRow["path"])
+                throw Error(409,"TARGET_CHANGED","目标文件发生变化，请重试上传");
+        }
         if(db.query("SELECT id FROM assets WHERE id=? AND state<>'PURGING'",{assetId}).empty())throw Error(409,"ASSET_PURGING","文件正在彻底删除，未将备份标记为成功");
         db.exec("UPDATE assets SET state='READY' WHERE id=?",{assetId});
         db.exec("UPDATE uploads SET state='READY',asset_id=?,offset=size,error='',updated=? WHERE id=?",{assetId,std::to_string(millis()),id});
         db.exec("INSERT OR IGNORE INTO sources(device_id,source_key,asset_id,name,album,modified) VALUES(?,?,?,?,?,?)",{task["device_id"],task["source_key"],assetId,task["name"],task["album"],task["modified"]});
-        attachFolder(task["folder_id"],assetId);
+        if(assetRow["state"]!="READY")attachFolder(task["folder_id"],assetId);
     });
 }
 void Store::process(const std::string& id) {
@@ -325,11 +400,12 @@ void Store::process(const std::string& id) {
     } else {
         if(task["state"]!="VERIFYING")return;
         if(fs::file_size(part(id))!=size || hashFile(part(id),&stopping)!=task["sha256"])throw Error(422,"FILE_HASH_MISMATCH","完整文件摘要不一致，未标记为备份成功");
-        auto duplicates=db.query("SELECT * FROM assets WHERE sha256=? AND size=? AND state='READY' AND "+assetAccessSql("assets",uploader)+" AND EXISTS(SELECT 1 FROM folder_items i WHERE i.asset_id=assets.id AND i.folder_id=?)",{task["sha256"],task["size"],task["folder_id"]});
-        if(!duplicates.empty() && fs::exists(originalPath(duplicates[0])) && fs::file_size(originalPath(duplicates[0]))==size) {
-            row=duplicates[0];finishCommit(task,row);std::error_code error;fs::remove(part(id),error);return;
+        std::unique_ptr<File> held;
+        auto copy=verifyTarget(task["sha256"],size,task["folder_id"],uploader,held);
+        if(!copy.is_null()) {
+            finishCommit(task,copy);
+            std::error_code error;fs::remove(part(id),error);return;
         }
-        if(!duplicates.empty())db.exec("UPDATE assets SET state='MISSING' WHERE id=? AND state='READY'",{duplicates[0]["id"]});
         auto assetId=randomHex();std::time_t t=static_cast<std::time_t>(number(task,"created")/1000);std::tm tm{};gmtime_s(&tm,&t);char folder[16];std::strftime(folder,sizeof(folder),"%Y/%m",&tm);
         auto relative=fs::path("storage/originals")/folder/(assetId+extension(task["name"]));
         db.transaction([&]{
@@ -375,6 +451,11 @@ void Store::recover() {
     for(auto& row:db.query("SELECT id,name FROM assets WHERE state='READY' AND category='video' AND mime='application/octet-stream'")){auto type=mime(row["name"]);if(type!="application/octet-stream")db.exec("UPDATE assets SET mime=? WHERE id=?",{type,row["id"]});}
     if(videoToolAvailable(config))db.exec("UPDATE assets SET preview='PENDING' WHERE state='READY' AND category='video' AND preview='UNAVAILABLE'");
     for(auto& task:db.query("SELECT id FROM uploads WHERE state='CANCELLED'")){std::error_code ec;fs::remove(part(task["id"]),ec);}
+    // Older versions allowed deleting the destination between verification
+    // and commit. Preserve bytes until the uploader selects a new destination.
+    db.exec("UPDATE uploads SET state='ERROR',error='FOLDER_UNAVAILABLE',updated=? "
+        "WHERE state IN ('VERIFYING','COMMITTING') AND NOT EXISTS "
+        "(SELECT 1 FROM folders f WHERE f.id=uploads.folder_id AND f.deleted=0)",{std::to_string(millis())});
     for(auto& task:db.query("SELECT * FROM uploads WHERE state IN ('UPLOADING','VERIFYING','COMMITTING')")) {
         auto id=task["id"].get<std::string>();
         if(task["state"]=="COMMITTING"){enqueue(id);continue;}

@@ -130,6 +130,21 @@ function taskElement(task,local){
   }
   const progress=document.createElement('progress');progress.max=100;progress.value=local?task.percent:Math.min(100,100*Number(task.offset)/Math.max(1,Number(task.size)));left.append(progress);
   right.textContent=labels[task.state]||task.state;
+  if(!local&&task.state==='ERROR'&&task.error==='FOLDER_UNAVAILABLE'&&state.me?.can_upload&&task.user_id===state.me.user_id){
+    const recover=node('button','link','重新选择目录并入库');
+    recover.onclick=async()=>{
+      const revision=state.uploadRevision;recover.disabled=true;
+      try{
+        const target=await collectionView.chooseFolder();
+        if(!target||revision!==state.uploadRevision)return;
+        if(!await collectionView.confirm('恢复上传任务？','将「'+task.name+'」重新校验并保存到「'+(target.full_path||target.name)+'」。请确认该目录的可见范围。'))return;
+        if(revision!==state.uploadRevision)return;
+        await post('uploads/'+task.id+'/recover-destination',{folder_id:target.id});
+        await refreshTasks();scheduleTransferRefresh();toast('已提交重新校验，请查看任务状态。');
+      }catch(e){if(revision===state.uploadRevision)error(e.message);}finally{recover.disabled=false;}
+    };
+    right.append(recover);
+  }
   if(!local&&task.state==='UPLOADING'&&state.me?.can_upload){
     const cancel=node('button','link','取消未完成任务');
     cancel.onclick=async()=>{try{const localTask=state.files.find(x=>x.uploadId===task.id);if(localTask){localTask.cancelled=true;localTask.controller?.abort();}await post(`uploads/${task.id}/cancel`);await refreshTasks();await refreshOverview();toast('任务已取消，未入库的临时进度已丢弃。');}catch(e){error(e.message);}};
@@ -244,7 +259,7 @@ async function uploadFile(task){
     const legacy=new NasSha256().update(new TextEncoder().encode(task.folderId==='default'?task.key:uploadQueueKey(task))).digestHex(),source=new NasSha256().update(new TextEncoder().encode(JSON.stringify([task.folderId||'default',task.key,task.digest]))).digestHex();
     task.state='UPLOADING';task.message='查询服务器进度';renderLocal();
     if(!task.taskId){task.taskId=source;if(task.retried)task.taskId+='-'+Date.now();}
-    let remote=await post('uploads',{client_task_id:task.taskId,...(!task.retried?{legacy_client_task_id:legacy}:{}),name:task.file.name,size:String(task.file.size),sha256:task.digest,source_key:'web:'+new NasSha256().update(new TextEncoder().encode(task.key)).digestHex(),modified:String(task.file.lastModified),album:'',folder_id:task.folderId},{signal});
+    let remote=await post('uploads',{client_task_id:task.taskId,...(!task.retried?{legacy_client_task_id:legacy}:{}),name:task.file.name,size:String(task.file.size),sha256:task.digest,source_key:'web:'+new NasSha256().update(new TextEncoder().encode(task.key)).digestHex(),modified:String(task.file.lastModified),album:'',folder_id:task.folderId},{signal,timeout:Math.min(1800000,Math.max(35000,Math.ceil(task.file.size/1048576)*100))});
     checkUploadContext(task,signal);acceptUploadDestination(task,remote);
     task.uploadId=remote.id;task.duplicate=!!remote.already_present;task.otherCopies=remote.other_copy_count||'0';task.existingAssetId=remote.asset_id||'';task.existingName=remote.existing_name||'';
     if(['ERROR','CANCELLED'].includes(remote.state)){task.retried=true;throw new Error(`先前任务需要重建：${remote.error||'已取消'}。点击“继续上传”可重新建立任务。`);}
@@ -396,7 +411,12 @@ function renderHomeOverview(data){
  $('home-task-summary').textContent=`任务记录：${data.transfers.active||0} 项待完成 · ${data.transfers.failed||0} 项失败/取消 · ${data.transfers.ready||0} 项已完成。`;
  $('home-overview-scope').textContent='文件数量按当前账号可见范围统计；'+(state.me?.admin?'任务包含所有账号。':'任务只统计当前账号。');
 }
-function openHomeLibrary(type,mode){collectionView.reset();state.type=type;$('search').value='';$('library-order').value=mode;for(const b of document.querySelectorAll('[data-type]'))b.classList.toggle('selected',b.dataset.type===type);navigate('library');}
+function openHomeLibrary(type,mode){
+ clearTimeout(state.searchTimer);
+ state.type=type;$('search').value='';$('library-order').value=mode;
+ globalThis.HomeNasTimeline?.reset();collectionView.reset();
+ libraryContext='';libraryCursors=[''];libraryIndex=0;state.cursor='';
+ for(const b of document.querySelectorAll('[data-type]'))b.classList.toggle('selected',b.dataset.type===type);navigate('library');}
 for(const button of document.querySelectorAll('[data-home-type]'))button.onclick=()=>openHomeLibrary(button.dataset.homeType,'timeline');
 for(const button of document.querySelectorAll('[data-home-mode]'))button.onclick=()=>openHomeLibrary('all',button.dataset.homeMode);
 $('home-refresh').onclick=async()=>{const b=$('home-refresh');b.disabled=true;try{await Promise.all([refreshOverview(),loadRecent()]);toast('概览已更新');}catch(e){error(e.message);}finally{b.disabled=false;}};

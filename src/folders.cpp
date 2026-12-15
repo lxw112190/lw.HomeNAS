@@ -104,6 +104,8 @@ json Store::changeFolder(const std::string& id,const std::string& action,const j
         if(action=="delete"){
             if(id=="default")throw Error(403,"DEFAULT_FOLDER","默认文件夹不能删除");
             if(!folder(id,who)["can_manage"].get<bool>())throw Error(403,"FOLDER_MANAGE_REQUIRED","需要目录管理权限");if(!db.query("SELECT id FROM folders WHERE parent_id=? AND deleted=0",{id}).empty()||!db.query("SELECT asset_id FROM folder_items WHERE folder_id=?",{id}).empty())throw Error(409,"FOLDER_NOT_EMPTY","请先移走文件（含回收站关联）和子目录，删除仅限空目录");
+            if(!db.query("SELECT 1 FROM uploads WHERE folder_id=? AND state IN ('UPLOADING','VERIFYING','COMMITTING') LIMIT 1",{id}).empty())
+                throw Error(409,"FOLDER_UPLOAD_PENDING","目录中仍有上传或入库任务，请等待完成或先取消上传");
             db.exec("INSERT OR IGNORE INTO folder_items(folder_id,asset_id) SELECT 'default',asset_id FROM folder_items WHERE folder_id=?",{id});db.exec("DELETE FROM folder_items WHERE folder_id=?",{id});db.exec("UPDATE folders SET deleted=1,updated=? WHERE id=?",{now,id});return;
         }
         if(!input.contains("asset_ids")||!input["asset_ids"].is_array()||input["asset_ids"].empty()||input["asset_ids"].size()>100)throw Error(400,"INVALID_BATCH","每次选择1至100个文件");

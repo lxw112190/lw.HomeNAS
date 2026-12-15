@@ -49,7 +49,8 @@ json Store::recycled(const std::string& before,const std::string& type,const std
         where+=" AND (t.deleted_at,a.id)<(CAST(? AS INTEGER),?)";params.insert(params.end(),{time,id});
     }
     PageJump jump(before,db,"SELECT a.id FROM asset_trash t JOIN assets a ON a.id=t.asset_id"+where,params,48);auto rows=db.query("SELECT a.id,a.name,a.size,a.category,a.mime,a.modified,a.created,a.sha256,a.preview,a.state,t.deleted_at FROM asset_trash t JOIN assets a ON a.id=t.asset_id"+where+" ORDER BY t.deleted_at DESC,a.id DESC LIMIT 49"+jump.offset,params);
-    for(auto& row:rows){row["can_purge"]=who.admin;row["can_restore"]=row["state"]=="READY";row["purging"]=row["state"]=="PURGING";}
+    assetPermissions(rows,who);
+    for(auto& row:rows){row["can_purge"]=who.admin;row["can_restore"]=row["state"]=="READY"&&row["can_rename"].get<bool>();row.erase("can_rename");row["purging"]=row["state"]=="PURGING";}
     std::string next;if(rows.size()>48){rows.erase(rows.end()-1);next=rows.back()["deleted_at"].get<std::string>()+":"+rows.back()["id"].get<std::string>();}
     return jump.finish({{"items",rows},{"next",next}});
 }

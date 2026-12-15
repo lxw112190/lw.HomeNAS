@@ -19,6 +19,9 @@ bool safeOriginal(const fs::path& path,const fs::path& root){
 }
 void Store::initializeMaintenance(){
     db.exec("CREATE TABLE IF NOT EXISTS operation_history(seq INTEGER PRIMARY KEY AUTOINCREMENT,created INTEGER NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,object_id TEXT NOT NULL,detail TEXT NOT NULL); CREATE TABLE IF NOT EXISTS health_items(asset_id TEXT PRIMARY KEY,path TEXT NOT NULL,size TEXT NOT NULL,sha256 TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'PENDING',issue TEXT NOT NULL DEFAULT '',checked_at TEXT NOT NULL DEFAULT '0'); CREATE INDEX IF NOT EXISTS health_pending ON health_items(state,asset_id);");
+    // A previous release could report a bad digest while leaving the asset READY.
+    db.exec("UPDATE assets SET state='MISSING' WHERE state='READY' AND id IN "
+            "(SELECT asset_id FROM health_items WHERE state='ISSUE' AND issue='HASH_MISMATCH')");
     auto h=setting("health_run"),b=setting("backup_schedule");
     healthState_=h.empty()?json{{"state","IDLE"}}:json::parse(h);
     if(healthState_.value("state","")=="RUNNING"){healthState_["state"]="INTERRUPTED";setting("health_run",healthState_.dump());}
@@ -107,7 +110,15 @@ void Store::checkHealthItem(const json& item,unsigned epoch,unsigned rate){
     }catch(...){issue="READ_FAILED";}
     std::lock_guard<std::mutex> lock(maintenanceStateMutex_);
     if(stopping||epoch!=healthEpoch_)return;if(!issue.empty())state="ISSUE";
-    db.exec("UPDATE health_items SET state=?,issue=?,checked_at=? WHERE asset_id=?",{state,issue,std::to_string(millis()),id});
+    db.transaction([&]{
+        db.exec("UPDATE health_items SET state=?,issue=?,checked_at=? WHERE asset_id=?",{state,issue,std::to_string(millis()),id});
+        // A proven digest mismatch cannot count as a completed backup. Keep
+        // the original and all of its references available for recovery.
+        if(issue=="HASH_MISMATCH")
+            db.exec("UPDATE assets SET state='MISSING' WHERE id=? AND state='READY' AND path=? AND sha256=?",{id,item["path"],item["sha256"]});
+        else if(state=="OK" && !rows.empty() && rows[0]["state"]=="MISSING")
+            db.exec("UPDATE assets SET state='READY' WHERE id=? AND state='MISSING' AND path=? AND sha256=?",{id,item["path"],item["sha256"]});
+    });
 }
 void Store::scheduleWorker(){
     while(!stopping){

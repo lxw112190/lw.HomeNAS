@@ -55,7 +55,11 @@ try:
  with sqlite3.connect(h.home/'数据/catalog.db') as db:db.execute("UPDATE uploads SET state='VERIFYING',error='FOLDER_ACCESS_DENIED' WHERE id=?",(held['id'],))
  h.start();h.check(b.get(h.url+'uploads/'+held['id']).status_code==403,'parked verification remains blocked after restart')
  policy(root,'restricted',[('bob',2)]);held_ready=h.finish(held);h.check(b.get(h.url+'assets/'+held_ready['asset_id']+'/original').content==held_bytes,'parked verification resumes after permission restoration without losing bytes')
- empty=create('将删除的空目标',session=b);cancel_task,_=h.create(b'z',session=b,folder_id=empty['id']);h.chunk(cancel_task,b'z',0,session=b);h.post('folders/'+empty['id']+'/delete',session=b)
+ empty=create('将删除的空目标',session=b);cancel_task,_=h.create(b'z',session=b,folder_id=empty['id']);h.chunk(cancel_task,b'z',0,session=b);h.post('folders/'+empty['id']+'/delete',session=b,status=409)
+ # Emulate a pre-1.6.1 deleted destination to retain coverage of old tasks.
+ h.stop()
+ with sqlite3.connect(h.home/'数据/catalog.db') as db:db.execute('UPDATE folders SET deleted=1 WHERE id=?',(empty['id'],))
+ h.start()
  result=h.post('uploads/'+cancel_task['id']+'/cancel',session=b);h.check(result['state']=='CANCELLED' and not (h.home/'数据/storage/uploads'/(cancel_task['id']+'.part')).exists(),'owner can cancel a deleted-target task without default fallback or deleting originals')
  managed=create('授权管理');policy(managed,'restricted',[('bob',3)]);managed_child=create('同名',managed['id'])
  h.post('folders/'+managed_child['id']+'/permissions',{'policy':'private','confirm_access_change':True},session=b,status=409)

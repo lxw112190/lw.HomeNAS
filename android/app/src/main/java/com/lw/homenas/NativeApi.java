@@ -78,11 +78,16 @@ final class NativeApi {
         return execute(request,control,false);
     }
     private Response execute(Request request,RunControl control,boolean streaming) throws IOException {
-        control.check();long timeout=streaming?control.remainingMillis():Math.min(35000,control.remainingMillis());
+        return execute(request,control,streaming,35000);
+    }
+    private Response execute(Request request,RunControl control,boolean streaming,long limitMillis) throws IOException {
+        control.check();long timeout=streaming?control.remainingMillis():Math.min(limitMillis,control.remainingMillis());
         String id="H"+REQUESTS.incrementAndGet();long started=System.nanoTime();request=request.newBuilder().tag(String.class,id).header("X-NAS-Trace",Diagnostics.session()+"-"+id).build();
         long bytes=-1;try{if(request.body()!=null&&!request.url().encodedPath().endsWith("/login"))bytes=request.body().contentLength();}catch(IOException ignored){}
         Diagnostics.event("http.start","request="+id+" "+request.method()+" "+request.url().encodedPath()+" "+Diagnostics.server(endpoint)+" bytes="+bytes+" offset="+request.header("X-Upload-Offset")+" timeout_ms="+timeout);
-        Call call=client.newBuilder().callTimeout(timeout,TimeUnit.MILLISECONDS).build().newCall(request);control.attach(call);
+        OkHttpClient.Builder options=client.newBuilder().callTimeout(timeout,TimeUnit.MILLISECONDS);
+        if(limitMillis>35000)options.readTimeout(timeout,TimeUnit.MILLISECONDS);
+        Call call=options.build().newCall(request);control.attach(call);
         try { Response response=call.execute();Diagnostics.event("http.response","request="+id+" status="+response.code()+" ms="+((System.nanoTime()-started)/1000000));if(response.isSuccessful())return response;
             try(Response failed=response){String message="服务器返回 "+response.code();
                 try{JSONObject body=new JSONObject(new String(readLimited(failed.body().byteStream(),65536),java.nio.charset.StandardCharsets.UTF_8));message=body.optString("message",message);String code=body.optString("code","");if(code.matches("[A-Z0-9_]{1,64}"))Diagnostics.event("http.rejected","request="+id+" code="+code);}catch(Exception ignored){}
@@ -93,7 +98,13 @@ final class NativeApi {
     JSONObject json(String method,String path,JSONObject input,RunControl control) throws Exception {
         Request.Builder builder=request(path);
         if(method.equals("POST"))builder.post(RequestBody.create(input.toString(),JSON));
-        try(Response response=execute(builder.build(),control)){
+        // Creating an upload may involve reading and hashing a large NAS original.
+        long limit=35000;
+        if("uploads".equals(path)&&input!=null){
+            long mib=Math.max(0,input.optLong("size",0))/1048576;
+            limit=Math.min(1800000L,Math.max(limit,(mib+1)*100L));
+        }
+        try(Response response=execute(builder.build(),control,false,limit)){
             return new JSONObject(new String(readLimited(response.body().byteStream(),2*1024*1024),java.nio.charset.StandardCharsets.UTF_8));
         }finally{control.detach();}
     }

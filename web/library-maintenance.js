@@ -1,7 +1,7 @@
 'use strict';
 globalThis.HomeNasMaintenance=(()=>{
  const page=$('page-settings'),panel=node('section','panel admin-only hidden maintenance-panel');panel.id='library-maintenance';
- const title=node('h2','','资料库健康与维护'),note=node('p','fine','健康检查只报告问题，不修改原件。快照仅包含数据库与分类，不含照片、视频原件；同盘快照不能替代独立备份。'),status=node('p'),actions=node('div','collection-actions'),result=node('div'),schedule=node('form'),history=node('div');
+ const title=node('h2','','资料库健康与维护'),note=node('p','fine','健康检查不修改原件。SHA256 不一致的文件将退出活动资料库，请保留独立备份。快照仅包含数据库与分类，不含照片、视频原件；同盘快照不能替代独立备份。'),status=node('p'),actions=node('div','collection-actions'),result=node('div'),schedule=node('form'),history=node('div');
  status.id='health-status';status.setAttribute('role','status');panel.append(title,note,status,actions,result,node('h3','','定时数据库快照'),schedule,node('h3','','操作历史'),history);page.append(panel);
  let serial=0,historyNext='',reportNext='',loading=false,lastPhase='IDLE',reportStamp='';
  function controls(){const active=['RUNNING','PAUSED','INTERRUPTED'].includes(lastPhase);start.disabled=active;pause.disabled=lastPhase!=='RUNNING';resume.disabled=!['PAUSED','INTERRUPTED'].includes(lastPhase);cancel.disabled=!active;rate.disabled=active;}
