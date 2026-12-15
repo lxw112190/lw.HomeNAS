@@ -68,6 +68,14 @@ jobs:
           node tests/backup-summary-dom.cjs
           node tests/library-tools-dom.cjs
           node tests/folder-hierarchy-dom.cjs
+      - name: Cache Robolectric Android runtimes
+        uses: actions/cache@v4
+        with:
+          path: test-results/robolectric
+          key: robolectric-v1-${{ hashFiles('tools/fetch-robolectric.py') }}
+      - name: Verify Robolectric Android runtimes
+        timeout-minutes: 10
+        run: python3 tools/fetch-robolectric.py
       - name: Restore persistent Debug signing identity
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')))
         env:
@@ -91,6 +99,7 @@ jobs:
           fi
       - name: Lint, JVM tests and debug APK
         env:
+          HOMENAS_ROBOLECTRIC_DIR: ${{ github.workspace }}/test-results/robolectric
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

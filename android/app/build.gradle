@@ -47,6 +47,15 @@ android {
     testOptions { unitTests.includeAndroidResources = true }
     lint { abortOnError true }
 }
+// CI prepares both SDKs once. Local Gradle runs keep Robolectric's default resolver.
+def robolectricDir = providers.environmentVariable('HOMENAS_ROBOLECTRIC_DIR').orNull
+if (robolectricDir) {
+    tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+        systemProperty 'robolectric.dependency.dir', robolectricDir
+        systemProperty 'robolectric.offline', 'true'
+    }
+}
+
 dependencies {
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     implementation 'androidx.core:core:1.15.0'

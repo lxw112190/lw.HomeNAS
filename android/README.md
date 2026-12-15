@@ -16,6 +16,8 @@ APK与后台并行构建，完整包需两边和模拟器全部通过；独立AP
 
 工作流：[../.github/workflows/android.yml](../.github/workflows/android.yml)。JDK17、Gradle8.11.1、AGP8.9.2、SDK35全部在CI准备；本地没有Gradle wrapper、Android Studio或SDK也可以使用该流程。[AGP兼容说明](https://developer.android.com/build/releases/agp-8-9-0-release-notes)。
 
+JVM 测试使用 Robolectric 4.14.1。CI 先运行 `tools/fetch-robolectric.py`，校验 Android 14 和 15 测试 JAR 的 SHA512，下载受限时切换镜像。缓存命中后仍会校验文件。仅 CI 的 JVM 测试设置 `HOMENAS_ROBOLECTRIC_DIR` 并从本地读取这些 JAR。升级 Robolectric 或调整测试 SDK 时，请同步更新脚本中的版本和摘要。
+
 ### 签名与覆盖升级
 
 用户已于 2026-11-05 确认配置下表四个仓库 Secrets。后续 push/手动 CI 的 Debug 与 Release 均使用这一套持久 JKS，包名保持 `com.lxw.homenas`。修改 APK 时递增 `versionCode` 并更新 `versionName`，不重新生成签名。当前待构建版本为 `1.4.0 / code26`。

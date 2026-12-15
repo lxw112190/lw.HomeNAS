@@ -18,7 +18,13 @@ def summarize(root):
                     return
                 shown += 1
                 print('FAILED:', case.get('classname', ''), '>', case.get('name', ''))
-                detail = '\n'.join((failure.text or failure.get('message', '')).splitlines()[:24])[:4000]
+                lines = (failure.text or failure.get('message', '')).splitlines()
+                detail = '\n'.join(lines[:24])[:4000]
+                # The network cause often follows dozens of Robolectric stack frames.
+                cause = next((line.strip() for line in reversed(lines)
+                              if line.lstrip().startswith('Caused by:')), '')
+                if cause and cause not in detail:
+                    detail += '\n' + cause.split('?', 1)[0][:500]
                 print(''.join(c for c in detail if c in '\n\t' or c.isprintable()))
     if not shown:
         print('No JUnit failures found in available XML reports (reports may not exist yet).')
